@@ -6,7 +6,7 @@ The whole simulator is one HTML file. There is nothing to install or build.
 
 ## Getting started
 
-**[Try it live in your browser](https://dodgehmv.github.io/GearShifter/)**
+**[Try it live in your browser](https://dodgehmv.github.io/GearShifter/index.html)**
 
 To run it on your own computer instead:
 
