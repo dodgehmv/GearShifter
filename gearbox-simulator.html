@@ -1,0 +1,1529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clutch and Gearbox Simulator</title>
+<style>
+  :root { --bg:#10141a; --panel:#19202a; --line:#2b3542; --text:#e8edf3; --muted:#93a1b3; --power:#ff9f2e; --good:#3ddc84; --bad:#ff4d4d; --state:var(--good); }
+  body.bad { --state:var(--bad); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui,-apple-system,sans-serif; }
+  main { max-width:1180px; margin:0 auto; padding:12px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; }
+  #mode { margin:0 0 8px; }
+  body.auto #clutchCol, body.auto #clutchRow, body.auto .manualOnly, body:not(.auto) .autoOnly,
+  body:not(.cvt) .cvtOnly, body:not(.dct) .dctOnly, body:not(.tc) .tcOnly, body:not(.amt) .amtOnly, body.amt .notAmt, body:not(.dct):not(.tc):not(.amt) .mOnly { display:none; }
+  body.auto .pedals { grid-template-columns:repeat(2,1fr); }
+  #selector { display:flex; flex-direction:column; align-items:center; gap:6px; margin:4px 0 8px; }
+  #selector button { width:70px; font-size:20px; font-weight:800; }
+  #selector button.on { background:var(--power); border-color:var(--power); color:#10141a; }
+  #viewCard, #viewCard + #hud .dash { border:2px solid var(--state); }
+  canvas { display:block; width:100%; height:auto; max-height:46vh; object-fit:contain; }
+  #say { margin:8px 0; padding:8px 14px; border-radius:8px; background:var(--panel); border:2px solid var(--state); border-left-width:8px; min-height:3.9em; }
+  body.bad #say { background:#33191d; }
+  .steps { margin:8px 0 0; padding-left:18px; color:var(--muted); }
+  .controls { display:grid; grid-template-columns:1.2fr 1fr; gap:10px; }
+  @media (max-width:900px) { .controls { grid-template-columns:1fr; } }
+  h2 { margin:0 0 8px; font-size:14px; color:var(--muted); font-weight:600; }
+  button { background:#263142; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font:inherit; cursor:pointer; }
+  button:hover { background:#324056; }
+  button.on { background:#2f6fed; border-color:#2f6fed; }
+  .pedals { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; text-align:center; }
+  .pedal { position:relative; height:120px; border:1px solid var(--line); border-radius:10px; background:#121821; cursor:ns-resize; touch-action:none; overflow:hidden; user-select:none; }
+  .pedal i { position:absolute; inset:0 0 auto 0; height:0; background:#2f6fed55; }
+  .pedal span { position:absolute; left:18%; right:18%; top:8px; height:42px; border-radius:8px; background:repeating-linear-gradient(#aab6c6 0 5px,#6d7b8f 5px 10px); }
+  .pedal output { position:absolute; bottom:4px; left:0; right:0; font-variant-numeric:tabular-nums; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  kbd { border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; padding:0 5px; font:12px ui-monospace,monospace; }
+  #gate { position:relative; width:210px; height:150px; margin:0 auto; }
+  #gate svg { position:absolute; inset:0; }
+  #gate button { position:absolute; width:38px; height:32px; padding:0; transform:translate(-50%,-50%); font-weight:700; }
+  #knob { position:absolute; width:28px; height:28px; display:grid; place-items:center; color:#10141a; font-weight:800; border-radius:50%; background:var(--power); transform:translate(-50%,-50%); pointer-events:none; box-shadow:0 0 10px var(--power); transition:left .15s, top .15s; }
+  #hud { display:flex; gap:10px; margin:8px 0; }
+  .dash { display:flex; align-items:center; gap:22px; padding:6px 20px; text-align:center; background:#05080c; border-radius:12px; }
+  .dash b { display:block; font-size:30px; line-height:1.1; min-width:2.6em; font-variant-numeric:tabular-nums; }
+  .dash .big b { font-size:72px; line-height:1; min-width:2.4em; color:var(--power); }
+  .dash small { color:var(--muted); }
+  #say { flex:1; margin:0; }
+  @media (max-width:900px) { #hud { flex-direction:column; } .dash { justify-content:center; } }
+  dialog { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:12px; padding:18px; width:min(360px,94vw); }
+  dialog::backdrop { background:rgba(0,0,0,.65); }
+  #binds { display:grid; grid-template-columns:1fr auto; gap:5px 12px; align-items:center; margin-bottom:10px; }
+  #binds button { min-width:110px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row" id="mode" role="group" aria-label="Transmission type">
+    <button id="manualMode" class="on" aria-pressed="true">Manual</button>
+    <button id="cvtMode" aria-pressed="false">Automatic (CVT)</button>
+    <button id="tcMode" aria-pressed="false">Automatic (torque converter)</button>
+    <button id="dctMode" aria-pressed="false">Automatic (DCT)</button>
+    <button id="amtMode" aria-pressed="false">Automated manual (AMT)</button>
+  </div>
+  <div class="card" id="viewCard"><canvas id="view" width="2300" height="920" role="img" aria-label="Cutaway of engine, clutch, gearbox, differential and wheels"></canvas></div>
+  <div id="hud">
+    <div class="dash">
+      <div class="big"><b id="speed">0</b><small>km/h</small></div>
+      <div><b id="gearOut">N</b><small>gear</small></div>
+      <div><b id="rpm">0</b><small>engine rpm</small></div>
+    </div>
+    <div id="say" aria-live="polite"></div>
+  </div>
+
+  <div class="controls">
+    <div class="card">
+      <h2>Pedals: hold the key, or drag the pedal down</h2>
+      <div class="pedals">
+        <div id="clutchCol"><div class="pedal" data-p="clutch"><i></i><span></span><output></output></div>Clutch <kbd data-k="clutch"></kbd></div>
+        <div><div class="pedal" data-p="brake"><i></i><span></span><output></output></div>Brake <kbd data-k="brake"></kbd></div>
+        <div><div class="pedal" data-p="gas"><i></i><span></span><output></output></div>Accelerator <kbd data-k="gas"></kbd></div>
+      </div>
+      <div class="row" id="clutchRow">
+        <button id="hold">Hold clutch down <kbd data-k="hold"></kbd></button>
+        <button id="release">Clutch release: gentle</button>
+      </div>
+    </div>
+
+    <div class="card" id="gearCard">
+      <div class="manualOnly">
+        <h2>Gear lever: click, or press <kbd data-k="g1"></kbd> <kbd data-k="g2"></kbd> <kbd data-k="g3"></kbd> <kbd data-k="g4"></kbd> <kbd data-k="g5"></kbd> <kbd data-k="gR"></kbd> <kbd data-k="gN"></kbd></h2>
+        <div id="gate">
+          <svg viewBox="0 0 210 150"><path d="M45 25V125M105 25V125M165 25V125M45 75H165" stroke="#465468" stroke-width="6" fill="none" stroke-linecap="round"/></svg>
+          <div id="knob"></div>
+        </div>
+      </div>
+      <div class="autoOnly">
+        <h2>Selector: click, or press <kbd data-k="gP" class="notAmt"></kbd> <kbd data-k="gR"></kbd> <kbd data-k="gN"></kbd> <kbd data-k="gD"></kbd> <kbd data-k="gS" class="notAmt"></kbd> <kbd data-k="gL" class="cvtOnly"></kbd><kbd data-k="gM" class="mOnly"></kbd></h2>
+        <div id="selector" role="group" aria-label="Selector"></div>
+        <div class="row mOnly" style="justify-content:center;margin-top:0">
+          <button id="padDown">− paddle <kbd data-k="down"></kbd></button>
+          <button id="padUp">+ paddle <kbd data-k="up"></kbd></button>
+        </div>
+      </div>
+      <div class="row" style="justify-content:center">
+        <button id="start">Start engine <kbd data-k="start"></kbd></button>
+        <button id="reset">Reset</button>
+        <button id="keys">Change keys</button>
+      </div>
+      <div class="manualOnly">
+      <h2 style="margin:10px 0 0">Moving off</h2>
+      <ol class="steps">
+        <li>Press the clutch and brake fully down, then select 1st.</li>
+        <li>Check mirrors and blind spot, and signal.</li>
+        <li>Press the accelerator gently and bring the clutch up to the biting point.</li>
+        <li>Release the handbrake (and the foot brake), then let the clutch up smoothly, adding a little accelerator.</li>
+      </ol>
+      <h2 style="margin:10px 0 0">The proper way to change gear</h2>
+      <ol class="steps">
+        <li>Ease off the accelerator.</li>
+        <li>Press the clutch fully to the floor.</li>
+        <li>Move the lever to the next gear.</li>
+        <li>Bring the clutch up smoothly (more slowly when changing down), then take your foot off it.</li>
+        <li>Press the accelerator gently as the clutch takes up.</li>
+      </ol>
+      <h2 style="margin:10px 0 0">Stopping and parking</h2>
+      <ol class="steps">
+        <li>Ease off the accelerator and brake.</li>
+        <li>Just before the engine starts to judder, press the clutch fully down.</li>
+        <li>When stopped, apply the handbrake and select N.</li>
+        <li>To park: switch off, then leave it in 1st or reverse with the handbrake on. Return to N before starting again.</li>
+      </ol>
+      <p style="margin:8px 0 0;color:var(--muted)">Rough lowest speeds for this car: 2nd 15, 3rd 30, 4th 45, 5th 60 km/h. Real cars differ, so follow the rev counter, the engine sound and the owner's manual.</p>
+      <p style="margin:8px 0 0;color:var(--muted)">This simulator has no handbrake or hills; practise those in a real car. The cutaway shows a rear-wheel-drive gearbox. Most small cars are front-wheel drive, with the gearbox and differential in one casing: the idea is the same, but the layout differs.</p>
+      </div>
+      <div class="autoOnly">
+      <h2 style="margin:10px 0 0">The proper way to drive an automatic</h2>
+      <ol class="steps amtOnly">
+        <li>Use your right foot for both pedals. Your left foot stays still.</li>
+        <li>With the selector in N and your foot on the brake, start the engine.</li>
+        <li>Keep braking and select D (or R to reverse).</li>
+        <li>Ease off the brake and the car creeps. Then press the accelerator gently. On a slope, use the handbrake to move off: an AMT without hill-hold can roll back.</li>
+        <li>As it changes up, ease off the accelerator slightly, as you would in a manual, for a smoother change.</li>
+        <li>To park: stop with the brake, put the handbrake on, and switch off with D or R still selected, so a gear holds the car. There is no P. Select N before starting again. Check your car's manual, as makers differ.</li>
+      </ol>
+      <ol class="steps notAmt">
+        <li>Use your right foot for both pedals. Your left foot stays still.</li>
+        <li>With the selector in P and your foot on the brake, start the engine.</li>
+        <li>Keep braking and select D (or R to reverse).</li>
+        <li>Ease off the brake and the car creeps. Then press the accelerator gently.</li>
+        <li>To park: stop with the brake, put the handbrake (parking brake) on, select P, then switch off. P does not replace the handbrake.</li>
+      </ol>
+      <p class="amtOnly" style="margin:8px 0 0;color:var(--muted)">An AMT is the same manual gearbox and clutch as the manual car, but a computer works them with electric or hydraulic actuators instead of your foot and hand. It is cheap and economical, but every change has to open the clutch, so the power stops for a moment and the car nods forward. That pause is normal.</p>
+      <p class="amtOnly" style="margin:6px 0 0;color:var(--muted)"><b>M</b> (Manual) lets you pick the gear with the paddles; pressing a paddle in D switches to M. This car has no S or P: park with a gear engaged and the handbrake on. Selector layouts differ between makers.</p>
+      <p class="tcOnly" style="margin:8px 0 0;color:var(--muted)">The classic automatic: a torque converter (oil, not a clutch, so the car can creep and cannot stall) feeding planetary gearsets that give six fixed gears in this example (real cars have from 4 to 10). Each gear is made by applying two of five shift elements (clutches A, B, E and brakes C, D). Every change releases one element while applying another, so the power keeps flowing.</p>
+      <p class="tcOnly" style="margin:6px 0 0;color:var(--muted)"><b>S</b> (Sport) changes gear later and quicker. <b>M</b> (Manual) lets you pick the gear with the paddles; pressing a paddle in D or S switches to M (many real cars return to D by themselves). Once moving, a lock-up clutch bypasses the oil so no power is wasted.</p>
+      <p class="cvtOnly" style="margin:8px 0 0;color:var(--muted)">A CVT has no fixed gears. Two pulleys change size smoothly, so the engine can stay at its best speed while the car speeds up. Some CVTs use a chain or a starting clutch instead of the belt and torque converter shown, and the "e-CVT" in many hybrids works quite differently.</p>
+      <p class="dctOnly" style="margin:8px 0 0;color:var(--muted)">A DCT (dual-clutch transmission) is two manual gearboxes side by side, each with its own clutch: one carries 1st, 3rd, 5th and 7th, the other 2nd, 4th, 6th and reverse. While you drive in one gear, the computer already engages the next one on the other shaft. A gear change just opens one clutch as it closes the other, in a fraction of a second, with no break in power.</p>
+      <p class="dctOnly" style="margin:6px 0 0;color:var(--muted)"><b>S</b> (Sport) changes gear later and faster. <b>M</b> (Manual) lets you pick the gear with the paddles; pressing a paddle in D or S switches to M. Most DCTs have no torque converter: creeping slips a clutch, so hold the car still with the brake, never the accelerator.</p>
+      <p class="cvtOnly" style="margin:6px 0 0;color:var(--muted)"><b>S</b> (Sport) keeps the revs higher for quicker response and stronger engine braking, but uses more fuel. <b>L</b> (Low) holds the lowest ratios for long steep descents, steep climbs and towing. It is not for normal driving and tops out at about 80 km/h. D, S and L can be changed while moving.</p>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <h2 id="settingsTitle">Change keys: click one, then press the new key</h2>
+  <div id="binds"></div>
+  <p id="bindNote" style="color:var(--muted);min-height:3em;margin:0 0 8px"></p>
+  <div class="row"><button id="defaults">Restore defaults</button><button id="closeKeys">Done</button></div>
+</dialog>
+
+<script id="physics">
+const RATIOS = { R:-3.3, N:0, 1:3.6, 2:2.1, 3:1.4, 4:1.0, 5:0.8 };
+const FINAL = 3.9, WHEEL = 0.3, MASS = 1100, RPM = 60 / (2 * Math.PI);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+// pedal travel: above 0.75 the clutch is fully free, below 0.30 fully clamped
+// the lever will not move until the clutch pedal is this far down
+const FULL = 0.95;
+const engagement = p => clamp((0.75 - p) / 0.45, 0, 1);
+
+function newCar() {
+  return { running:false, rpm:0, input:0, speed:0, gear:"N", clutch:0, brake:0, gas:0, torque:0, synchro:0, stalled:false };
+}
+const ratio = c => RATIOS[c.gear] * FINAL;
+const inputFromWheels = c => c.speed / WHEEL * ratio(c) * RPM;
+
+function startEngine(c) {
+  if (c.running) { c.running = false; return "off"; }
+  if (c.gear !== "N" && c.clutch < FULL) return "blocked";
+  c.running = true; c.stalled = false; c.rpm = 850;
+  return "on";
+}
+
+function shift(c, gear) {
+  if (gear === c.gear) return "same";
+  if (c.clutch < FULL) return "grind";
+  if (gear !== "N") {
+    if (gear === "R" && c.speed > 0.6) return "reverse";
+    if (gear !== "R" && c.speed < -0.6) return "forward";
+    if (c.speed / WHEEL * RATIOS[gear] * FINAL * RPM > 6800) return "overrev";
+  }
+  c.gear = gear;
+  c.synchro = gear === "N" ? 0 : 0.35;
+  return "ok";
+}
+
+function step(c, dt) {
+  const e = engagement(c.clutch), inGear = c.gear !== "N";
+  const w = c.rpm / RPM;
+  const wi = (inGear ? inputFromWheels(c) : c.input) / RPM;
+
+  // clutch passes torque from the faster side to the slower side, limited by clamping force
+  c.torque = e * e * 200 * Math.tanh((w - wi) / 8);
+
+  // engine
+  const drag = 10 + c.rpm * 0.004;
+  let drive = 0;
+  if (c.running) {
+    // idle alone can creep the car in 1st or reverse, but cannot keep it going in a higher gear
+    const most = +c.gear > 1 ? 60 - 55 * e * e : 60;
+    const idle = clamp(14 + (800 - c.rpm) * 0.4, 0, most);
+    const limit = c.rpm > 6500 ? 0 : 1;
+    // below about 1200 rpm the engine makes little power, so a gear that is too high labours it
+    const pull = clamp(0.35 + (c.rpm - 500) / 1000, 0.35, 1);
+    drive = Math.max(idle, c.gas * 160 * limit * pull);
+  }
+  c.rpm = Math.max(0, c.rpm + (drive - (c.rpm > 0 ? drag : 0) - c.torque) / 0.2 * dt * RPM);
+  if (c.running && c.rpm < 420) { c.running = false; c.stalled = true; }
+
+  // car
+  const force = inGear ? c.torque * ratio(c) * 0.92 / WHEEL : 0;
+  const resist = 200 + c.brake * 8000 + 0.45 * c.speed * c.speed;
+  let v = c.speed + force / MASS * dt;
+  const slow = resist / MASS * dt;
+  v = Math.abs(v) <= slow ? 0 : v - Math.sign(v) * slow;
+  c.speed = v;
+
+  // gearbox input shaft
+  if (inGear) {
+    const target = inputFromWheels(c);
+    if (c.synchro > 0) {
+      c.input += (target - c.input) * Math.min(1, dt / c.synchro);
+      c.synchro = Math.max(0, c.synchro - dt);
+    } else c.input = target;
+  } else {
+    c.input += c.torque / 0.03 * dt * RPM * 0.15;
+    c.input -= c.input * 0.9 * dt;
+    if (e > 0.5) c.input += (c.rpm - c.input) * Math.min(1, 12 * dt);
+  }
+}
+
+// lowest speed in km/h at which each gear should be used
+const MIN_KMH = { 2:15, 3:30, 4:45, 5:60 };
+
+// What is being done wrong right now. Call once per frame, after step().
+function monitor(c, dt) {
+  const e = engagement(c.clutch), inGear = c.gear !== "N", moving = Math.abs(c.speed) > 1;
+  const released = dt > 0 && (c.clutch - (c.prevClutch ?? c.clutch)) / dt < -3;
+  c.prevClutch = c.clutch;
+  const lifting = c.gas < (c.prevGas ?? c.gas);
+  c.prevGas = c.gas;
+  const slipping = c.running && inGear && e > 0 && e < 1 && Math.abs(c.rpm - c.input) > 60;
+  // slipping at walking pace is normal clutch control (traffic, parking), so it is not counted
+  c.slipTime = slipping && Math.abs(c.speed) * 3.6 > 8 ? (c.slipTime || 0) + dt : 0;
+  // engine labouring: connected in gear but turning too slowly to pull
+  c.lugging = c.cvt == null && !c.dct && !c.tc && !c.amt && c.running && inGear && e === 1 && c.rpm < 1000;
+  const coasting = Math.abs(c.speed) > 5 && (e === 0 || !inGear) && c.brake < 0.05;
+  c.coastTime = coasting ? (c.coastTime || 0) + dt : 0;
+
+  const found = [];
+  if (c.stalled) found.push("stall");
+  if (c.gear !== c.checkedGear) { c.checkedGear = c.gear; c.upToSpeed = false; }
+  const tooSlow = Math.abs(c.speed) * 3.6 < (MIN_KMH[c.gear] ?? 0) - 0.5;
+  if (!tooSlow) c.upToSpeed = true;
+  // braking in a gear that was right until now is correct, until the clutch is needed to avoid stalling
+  else if (!(c.upToSpeed && c.brake > 0.05 && (e === 0 || c.input > 1000))) found.push("tooSlow" + c.gear);
+  if (released && c.running && inGear && e > 0 && Math.abs(c.rpm - c.input) > 500) found.push("dump");
+  if (c.running && !lifting && c.gas > 0.1 && c.brake > 0.1) found.push("twoFeet");
+  if (c.running && !lifting && e === 0 && c.gas > 0.3 && c.rpm > 3000) found.push("flare");
+  if (c.running && e === 1 && inGear && c.rpm > 5000) found.push("highRevs");
+  if (c.slipTime > 5) found.push("slip");
+  if (c.coastTime > 4) found.push("coast");
+  return found;
+}
+/* ---------- automatic: CVT ----------
+   torque converter (pulls away, lets the car creep, cannot stall)
+   -> forward/reverse planetary set -> two pulleys joined by a steel belt -> final drive */
+const CVT_LOW = 2.6, CVT_HIGH = 0.45, CVT_FINAL = 5.2;
+function newCVT() { return Object.assign(newCar(), { gear:"P", cvt:CVT_LOW, lock:0, tr:1, outTorque:0 }); }
+// forward positions: the engine speed the computer aims for (idle-to-full accelerator, and while braking),
+// and the highest ratio (smallest number) each may use
+const MODES = {
+  D:{ base:1300, top:5300, brake:1500, most:CVT_HIGH },  // Drive: lowest revs, best economy
+  S:{ base:2200, top:5800, brake:2500, most:0.65 },      // Sport: higher revs, quicker response, more engine braking
+  L:{ base:2800, top:5800, brake:3000, most:1.8 }        // Low: held near the lowest ratio, for steep hills and towing
+};
+const L_MAX_RPM = 5000;   // L will not push the engine past this: at speed it waits for the car to slow
+const forward = g => g in MODES;
+const drives = c => forward(c.gear) || c.gear === "R";
+const cvtRatio = c => forward(c.gear) ? c.cvt * CVT_FINAL : c.gear === "R" ? -CVT_LOW * CVT_FINAL : 0;
+
+function startCVT(c) {
+  if (c.running) { c.running = false; return "off"; }
+  if (c.gear !== "P" && c.gear !== "N") return "blocked";   // starter only works in P or N
+  c.running = true; c.stalled = false; c.rpm = 850;
+  return "on";
+}
+
+function shiftCVT(c, gear) {
+  if (gear === c.gear) return "same";
+  if (c.gear === "P" && c.brake < 0.05) return "parkLock";        // brake-shift interlock
+  if (gear === "P" && Math.abs(c.speed) > 0.6) return "parkMoving";
+  if (gear === "R" && c.speed > 0.6) return "reverse";
+  if (forward(gear) && c.speed < -0.6) return "forward";
+  const wasDriving = drives(c), wasForward = forward(c.gear);
+  c.gear = gear; c.lowHeld = false;
+  // moving between D, S and L keeps the drive connected; the pulleys then glide to the new setting
+  if (!(wasForward && forward(gear))) {
+    c.lock = 0;
+    const out = Math.abs(c.speed) / WHEEL * CVT_FINAL * RPM;
+    c.cvt = forward(gear) ? clamp(Math.max(c.rpm, 900) / Math.max(out, 1), CVT_HIGH, CVT_LOW) : CVT_LOW;
+  }
+  return drives(c) && !wasDriving && c.running && c.brake < 0.05 && Math.abs(c.speed) < 0.6 ? "creep" : "ok";
+}
+
+function stepCVT(c, dt) {
+  const r = cvtRatio(c), we = c.rpm / RPM;
+  const wt = drives(c) ? c.speed / WHEEL * r : c.input / RPM;   // turbine speed, rad/s
+  // torque converter: oil flung by the impeller (engine side) drives the turbine (gearbox side)
+  const tp = 0.0024 * (we - wt) * Math.max(Math.abs(we), Math.abs(wt));
+  // while the turbine is much slower, the stator turns the oil back and multiplies torque, up to 2x
+  const sr = we > 1 ? wt / we : 1;
+  c.tr = tp > 0 && sr < 0.85 ? 2 - sr / 0.85 : 1;
+  const tl = c.lock * 400 * Math.tanh((we - wt) / 8);         // lock-up clutch bypasses the oil
+  c.torque = tp + tl; c.outTorque = tp * c.tr + tl;
+
+  // engine (same engine as the manual car)
+  const drag = 10 + c.rpm * 0.004;
+  let drive = 0;
+  if (c.running) {
+    const idle = clamp(14 + (800 - c.rpm) * 0.4, 0, 60);
+    const pull = clamp(0.35 + (c.rpm - 500) / 1000, 0.35, 1);
+    drive = Math.max(idle, c.gas * 160 * (c.rpm > 6500 ? 0 : 1) * pull);
+  }
+  c.rpm = Math.max(0, c.rpm + (drive - (c.rpm > 0 ? drag : 0) - c.torque) / 0.2 * dt * RPM);
+  if (c.running && c.rpm < 420) { c.running = false; c.stalled = true; }
+
+  // car
+  const force = drives(c) ? c.outTorque * r * 0.9 / WHEEL : 0;
+  const resist = 200 + c.brake * 8000 + 0.45 * c.speed * c.speed;
+  let v = c.speed + force / MASS * dt;
+  const slow = resist / MASS * dt;
+  v = Math.abs(v) <= slow ? 0 : v - Math.sign(v) * slow;
+  c.speed = c.gear === "P" ? 0 : v;                            // the parking pawl locks the output
+
+  // turbine: tied to the wheels in a drive position, otherwise dragged round by the oil
+  if (drives(c)) c.input = wt * RPM;
+  else c.input += (c.rpm - c.input) * Math.min(1, 3 * dt);
+
+  // pulleys: the computer picks an engine speed from the accelerator, then sets the ratio to hold it
+  if (forward(c.gear)) {
+    const m = MODES[c.gear], kmh = c.speed * 3.6, out = Math.max(c.speed, 0) / WHEEL * CVT_FINAL * RPM, o = Math.max(out, 1);
+    // braking: change down gradually, so the pulleys reach their lowest ratio as the car stops
+    const rev = c.brake > 0.05 ? m.brake : m.base + c.gas * (m.top - m.base);
+    // L: once the low range is reached it is held, and the rev limiter caps the speed (about 80 km/h)
+    if (c.gear === "L" && c.cvt >= m.most - 0.01) c.lowHeld = true;
+    const held = c.gear === "L" && c.lowHeld;
+    const least = c.gear === "L" && !held ? Math.min(m.most, L_MAX_RPM / o) : m.most;
+    const wanted = clamp(rev / o, least, held ? CVT_LOW : Math.min(CVT_LOW, 6000 / o));
+    c.cvt += clamp(wanted - c.cvt, -1.5 * dt, 1.5 * dt);
+    const lockWanted = c.brake < 0.05 && (kmh > 20 || (c.lock > 0 && kmh > 14));
+    c.lock = clamp(c.lock + (lockWanted ? 1.5 : -3) * dt, 0, 1);
+  } else c.lock = Math.max(0, c.lock - 3 * dt);
+}
+
+/* ---------- automatic: DCT (dual-clutch) ----------
+   two clutches, each driving its own input shaft: clutch 1 the odd gears, clutch 2 the even gears and reverse.
+   While one gear drives, the computer engages the next on the other shaft; a change just swaps the clutches. */
+const DCT_RATIOS = { 1:3.5, 2:2.1, 3:1.4, 4:1.03, 5:0.82, 6:0.68, 7:0.57, R:-3.3 };
+const DCT_FINAL = 4.1, CAP = 400;   // CAP: turning force a fully closed clutch can carry
+// D and S change up above, and down below, an engine speed set by the accelerator (released, fully pressed).
+// time: how long the two clutches take to swap
+const DCT_MODES = {
+  D:{ up:[2000, 5500], down:[1050, 2800], time:0.25 },
+  S:{ up:[2800, 6000], down:[1800, 3300], time:0.12 },
+  M:{ time:0.1 }
+};
+const shaftOf = g => g === "R" || g % 2 === 0 ? "even" : "odd";
+const dctRatio = g => g ? DCT_RATIOS[g] * DCT_FINAL : 0;
+const fromWheels = (c, g) => c.speed / WHEEL * dctRatio(g) * RPM;
+const dctForward = c => "DSM".includes(c.gear);
+const dctDrives = c => dctForward(c) || c.gear === "R";
+
+function newDCT() {
+  return Object.assign(newCar(), { gear:"P", dct:true, odd:0, even:0, active:null, from:null, shiftP:1, shiftFrom:0,
+    cap:{ odd:0, even:0 }, inRpm:{ odd:0, even:0 }, preT:0, preTo:0, locked:false, request:0,
+    hesitate:0, guessWas:0, wantGear:0, shiftMsg:0 });
+}
+// drive through gear g; the gear next to it waits, engaged, on the other shaft
+function engage(c, g) {
+  c[shaftOf(g)] = g; c.active = shaftOf(g);
+  const next = g === "R" ? 1 : g === 7 ? 6 : g + 1;
+  c[shaftOf(next)] = next; c.from = null; c.shiftP = 1; c.preT = 0;
+}
+function bestGear(c) {
+  for (let g = 7; g > 1; g--) if (fromWheels(c, g) >= 1300) return g;
+  return 1;
+}
+
+function shiftDCT(c, sel) {
+  if (sel === c.gear) return "same";
+  if (c.gear === "P" && c.brake < 0.05) return "parkLock";
+  if (sel === "P" && Math.abs(c.speed) > 0.6) return "parkMoving";
+  if (sel === "R" && c.speed > 0.6) return "reverse";
+  if ("DSM".includes(sel) && c.speed < -0.6) return "forward";
+  const wasDriving = dctDrives(c), wasForward = dctForward(c);
+  c.gear = sel; c.request = 0;
+  // moving between D, S and M keeps the current gear and clutch
+  if (!(wasForward && dctForward(c))) {
+    c.locked = false;
+    if (dctDrives(c)) engage(c, sel === "R" ? "R" : bestGear(c));
+    else { c.active = null; c.from = null; c.preT = 0; }
+  }
+  return dctDrives(c) && !wasDriving && c.running && c.brake < 0.05 && Math.abs(c.speed) < 0.6 ? "creep" : "ok";
+}
+
+function stepDCT(c, dt) {
+  const w = c.rpm / RPM;
+  let load = 0, force = 0;
+  for (const k of ["odd", "even"]) {
+    const g = c[k];
+    if (g) c.inRpm[k] = fromWheels(c, g);
+    else c.inRpm[k] -= c.inRpm[k] * Math.min(1, 2 * dt);       // no gear engaged: the shaft spins down
+    const t = g ? c.cap[k] * Math.tanh((w - c.inRpm[k] / RPM) / 8) : 0;
+    load += t; force += t * dctRatio(g) * 0.93 / WHEEL;
+  }
+  c.torque = load;
+
+  // engine (same engine as the other cars)
+  const drag = 10 + c.rpm * 0.004;
+  let drive = 0;
+  if (c.running) {
+    const idle = clamp(14 + (800 - c.rpm) * 0.4, 0, 60);
+    const pull = clamp(0.35 + (c.rpm - 500) / 1000, 0.35, 1);
+    drive = Math.max(idle, c.gas * 160 * (c.rpm > 6500 ? 0 : 1) * pull);
+  }
+  c.rpm = Math.max(0, c.rpm + (drive - (c.rpm > 0 ? drag : 0) - c.torque) / 0.2 * dt * RPM);
+  if (c.running && c.rpm < 420) { c.running = false; c.stalled = true; }
+
+  // car
+  const resist = 200 + c.brake * 8000 + 0.45 * c.speed * c.speed;
+  let v = c.speed + force / MASS * dt;
+  const slow = resist / MASS * dt;
+  v = Math.abs(v) <= slow ? 0 : v - Math.sign(v) * slow;
+  c.speed = c.gear === "P" ? 0 : v;                            // the parking pawl locks the output
+
+  dctControl(c, dt);
+}
+
+// the gearbox computer: works both clutches, picks the gear, and preselects the next one
+function dctControl(c, dt) {
+  c.hesitate = Math.max(0, c.hesitate - dt); c.shiftMsg = Math.max(0, c.shiftMsg - dt);
+  const ramp = (k, to, rate) => { c.cap[k] += clamp(to - c.cap[k], -rate * dt, rate * dt); };
+  if (!dctDrives(c) || !c.running) { ramp("odd", 0, 4000); ramp("even", 0, 4000); c.locked = false; c.from = null; return; }
+  const m = DCT_MODES[c.gear] ?? DCT_MODES.D;
+  if (c.from) {   // a change in progress: one clutch opens as the other closes
+    c.shiftP = Math.min(1, c.shiftP + dt / m.time);
+    c.cap[c.active] = CAP * c.shiftP; c.cap[c.from] = CAP * (1 - c.shiftP);
+    if (c.shiftP >= 1) c.from = null;
+    return;
+  }
+  let act = c.active, g = c[act];
+  ramp(act === "odd" ? "even" : "odd", 0, 4000);
+  const kmh = Math.abs(c.speed) * 3.6;
+  if (c.locked && (c.inRpm[act] < 850 || (c.brake > 0.05 && kmh < 8))) c.locked = false;
+  if (!c.locked) {
+    c.request = 0;
+    // slowing to a stop in a higher gear with the clutch open: go straight to 1st, ready to pull away
+    if (g !== "R" && g !== 1 && c.inRpm[act] < 850) { engage(c, 1); act = "odd"; g = 1; }
+    // pulling away: the computer slips the clutch, holding the engine near a speed set by the accelerator
+    const launch = 750 + c.gas * 1700;
+    ramp(act, c.brake > 0.05 ? 0 : clamp(35 + (c.rpm - launch) * 0.3, 0, CAP), 3000);
+    if (Math.abs(c.rpm - c.inRpm[act]) < 80 && c.inRpm[act] > 1000 && c.brake < 0.05) c.locked = true;
+    return;
+  }
+  ramp(act, CAP, 1500);
+  if (g === "R") return;
+  const oth = act === "odd" ? "even" : "odd", k = to => DCT_RATIOS[to] / DCT_RATIOS[g];
+
+  // which gear is wanted now
+  let want = g;
+  if (c.gear === "M") {
+    if (c.request) want = clamp(g + c.request, 1, 7);
+    if (want === g) c.request = 0;
+    if (c.rpm < 1000 && g > 1) want = g - 1;   // changes down by itself rather than let the engine stall
+  } else {
+    const lo = m.down[0] + c.gas * (m.down[1] - m.down[0]), hi = m.up[0] + c.gas * (m.up[1] - m.up[0]);
+    if (g < 7 && c.brake < 0.05 && c.rpm > hi && c.rpm * k(g + 1) > lo + 150) want = g + 1;
+    else if (g > 1 && c.rpm < lo && c.rpm * k(g - 1) < hi - 200) want = g - 1;
+  }
+
+  // the other shaft: on the accelerator it guesses the next gear up, otherwise the next gear down
+  const up = c.gas > 0.05 && c.brake < 0.05;
+  let pre = want !== g ? want : clamp(g + (up ? 1 : -1), 1, 7);
+  if (pre === g) pre = g === 1 ? 2 : 6;
+  if (c.preT > 0) {                       // a collar is still sliding across
+    c.preTo = pre; c.preT -= dt;
+    if (c.preT <= 0) { c[oth] = pre; c.guessed = true; }
+  } else if (c[oth] !== pre) {
+    // wrong guess: the gear that is needed is not ready, so the change has to wait
+    // (just after a change the other shaft still holds the old gear: that is not a guess)
+    if (want !== g && c[oth] && c.guessed) { c.hesitate = 3; c.guessWas = c[oth]; c.wantGear = want; }
+    c[oth] = 0; c.preT = 0.2; c.preTo = pre;
+  } else if (want !== g) {                // the wanted gear is ready: swap the clutches
+    c.from = act; c.active = oth; c.shiftP = 0; c.request = 0; c.shiftFrom = g; c.shiftMsg = 2; c.guessed = false;
+  }
+}
+
+/* ---------- automatic: torque converter with planetary gears (6-speed) ----------
+   torque converter -> planetary gearsets -> final drive. Each gear applies two of five shift elements,
+   and each change swaps exactly one of them (clutch-to-clutch), so the drive never breaks. */
+const TC_RATIOS = { 1:4.15, 2:2.37, 3:1.56, 4:1.16, 5:0.86, 6:0.69, R:-3.4 };
+const TC_FINAL = 3.6;
+// shift elements: clutches A, B, E (join two parts of the gearsets), brakes C, D (hold a part to the case)
+const TC_APPLY = { 1:"AD", 2:"AC", 3:"AB", 4:"AE", 5:"BE", 6:"CE", R:"BD" };
+const TC_MODES = {
+  D:{ up:[1900, 5200], down:[1100, 2900], time:0.4 },
+  S:{ up:[2800, 6000], down:[1800, 3400], time:0.25 },
+  M:{ time:0.25 }
+};
+function newTC() {
+  return Object.assign(newCar(), { gear:"P", tc:true, step:1, from:0, shiftP:1, shiftFrom:0, lock:0, tr:1, outTorque:0,
+    request:0, shiftMsg:0 });
+}
+// during a change the slipping elements carry the ratio across from the old gear to the new one
+function tcRatio(c) {
+  if (c.gear === "R") return TC_RATIOS.R * TC_FINAL;
+  if (!dctForward(c)) return 0;
+  const r = c.from ? TC_RATIOS[c.from] + (TC_RATIOS[c.step] - TC_RATIOS[c.from]) * c.shiftP : TC_RATIOS[c.step];
+  return r * TC_FINAL;
+}
+const tcFromWheels = (c, g) => c.speed / WHEEL * TC_RATIOS[g] * TC_FINAL * RPM;   // turbine speed in gear g
+
+function shiftTC(c, sel) {
+  if (sel === c.gear) return "same";
+  if (c.gear === "P" && c.brake < 0.05) return "parkLock";
+  if (sel === "P" && Math.abs(c.speed) > 0.6) return "parkMoving";
+  if (sel === "R" && c.speed > 0.6) return "reverse";
+  if ("DSM".includes(sel) && c.speed < -0.6) return "forward";
+  const wasDriving = dctDrives(c), wasForward = dctForward(c);
+  c.gear = sel; c.request = 0;
+  if (!(wasForward && dctForward(c))) {
+    c.lock = 0; c.from = 0; c.shiftP = 1; c.step = 1;
+    if (dctForward(c)) for (let g = 6; g > 1; g--) if (tcFromWheels(c, g) >= 1300) { c.step = g; break; }
+  }
+  return dctDrives(c) && !wasDriving && c.running && c.brake < 0.05 && Math.abs(c.speed) < 0.6 ? "creep" : "ok";
+}
+
+function stepTC(c, dt) {
+  const r = tcRatio(c), we = c.rpm / RPM;
+  const wt = dctDrives(c) ? c.speed / WHEEL * r : c.input / RPM;   // turbine speed, rad/s
+  // the same torque converter as the CVT car
+  const tp = 0.0024 * (we - wt) * Math.max(Math.abs(we), Math.abs(wt));
+  const sr = we > 1 ? wt / we : 1;
+  c.tr = tp > 0 && sr < 0.85 ? 2 - sr / 0.85 : 1;
+  const tl = c.lock * 400 * Math.tanh((we - wt) / 8);
+  c.torque = tp + tl; c.outTorque = tp * c.tr + tl;
+
+  // engine (same engine as the other cars)
+  const drag = 10 + c.rpm * 0.004;
+  let drive = 0;
+  if (c.running) {
+    const idle = clamp(14 + (800 - c.rpm) * 0.4, 0, 60);
+    const pull = clamp(0.35 + (c.rpm - 500) / 1000, 0.35, 1);
+    drive = Math.max(idle, c.gas * 160 * (c.rpm > 6500 ? 0 : 1) * pull);
+  }
+  c.rpm = Math.max(0, c.rpm + (drive - (c.rpm > 0 ? drag : 0) - c.torque) / 0.2 * dt * RPM);
+  if (c.running && c.rpm < 420) { c.running = false; c.stalled = true; }
+
+  // car
+  const force = dctDrives(c) ? c.outTorque * r * 0.9 / WHEEL : 0;
+  const resist = 200 + c.brake * 8000 + 0.45 * c.speed * c.speed;
+  let v = c.speed + force / MASS * dt;
+  const slow = resist / MASS * dt;
+  v = Math.abs(v) <= slow ? 0 : v - Math.sign(v) * slow;
+  c.speed = c.gear === "P" ? 0 : v;                            // the parking pawl locks the output
+
+  // turbine: tied to the wheels in a drive position, otherwise dragged round by the oil
+  if (dctDrives(c)) c.input = wt * RPM;
+  else c.input += (c.rpm - c.input) * Math.min(1, 3 * dt);
+
+  tcControl(c, dt);
+}
+
+// the gearbox computer: picks the gear from the turbine speed and the accelerator, and works the lock-up clutch
+function tcControl(c, dt) {
+  c.shiftMsg = Math.max(0, c.shiftMsg - dt);
+  if (!dctForward(c) || !c.running) { c.lock = Math.max(0, c.lock - 3 * dt); c.from = 0; c.shiftP = 1; return; }
+  const m = TC_MODES[c.gear];
+  if (c.from) {   // a change in progress: the lock-up clutch opens so the oil can soften it
+    c.shiftP = Math.min(1, c.shiftP + dt / m.time);
+    if (c.shiftP >= 1) c.from = 0;
+    c.lock = Math.max(0, c.lock - 4 * dt);
+    return;
+  }
+  const g = c.step, t = c.input, kmh = Math.abs(c.speed) * 3.6, k = to => TC_RATIOS[to] / TC_RATIOS[g];
+  let want = g;
+  if (c.gear === "M") {
+    if (c.request) want = clamp(g + c.request, 1, 6);
+    if (want === g) c.request = 0;
+    if (t < 900 && g > 1 && kmh > 3) want = g - 1;    // changes down by itself rather than labour the engine
+  } else {
+    const lo = m.down[0] + c.gas * (m.down[1] - m.down[0]), hi = m.up[0] + c.gas * (m.up[1] - m.up[0]);
+    if (g < 6 && c.brake < 0.05 && t > hi && t * k(g + 1) > lo + 150) want = g + 1;
+    else if (g > 1 && t < lo && t * k(g - 1) < hi - 200) want = g - 1;
+  }
+  if (want !== g) { c.from = g; c.step = want; c.shiftP = 0; c.request = 0; c.shiftFrom = g; c.shiftMsg = 2; return; }
+  // lock-up clutch: closed once cruising in 2nd or higher, open for hard acceleration and braking
+  const lockWanted = c.brake < 0.05 && g >= 2 && c.gas < 0.85 && (kmh > 25 || (c.lock > 0 && kmh > 18));
+  c.lock = clamp(c.lock + (lockWanted ? 1.5 : -3) * dt, 0, 1);
+}
+/* ---------- automatic: AMT (automated manual) ----------
+   the manual car's own clutch and gearbox, worked by a computer: step() above does all the physics,
+   amtControl() moves the clutch and the gear lever the way a careful driver would */
+// D changes up above, and down below, an engine speed set by the accelerator (released, fully pressed);
+// open, close: how long the actuator takes to open and to close the clutch
+const AMT_MODES = {
+  D:{ up:[2200, 5200], down:[1200, 2800], open:0.2, close:0.5 },
+  M:{ open:0.15, close:0.4 }
+};
+const amtDrives = c => "RDM".includes(c.sel);
+const amtForward = c => c.sel === "D" || c.sel === "M";
+const amtFromWheels = (c, g) => c.speed / WHEEL * RATIOS[g] * FINAL * RPM;
+function newAMT() {
+  return Object.assign(newCar(), { amt:true, sel:"N", phase:"neutral", target:"N", throttle:1, blip:0, request:0,
+    shiftFrom:0, shiftTo:0, shiftMsg:0 });
+}
+
+function shiftAMT(c, sel) {
+  if (sel === c.sel) return "same";
+  if (c.sel === "N" && Math.abs(c.speed) < 0.6 && c.brake < 0.05) return "amtBrake";
+  if (sel === "R" && c.speed > 0.6) return "reverse";
+  if ((sel === "D" || sel === "M") && c.speed < -0.6) return "forward";
+  const wasForward = amtForward(c);
+  c.sel = sel; c.request = 0;
+  // D and M share the gear already in use
+  if (!(wasForward && amtForward(c))) {
+    let g = "1";
+    for (let n = 5; n > 1; n--) if (amtFromWheels(c, n) >= 1400) { g = String(n); break; }
+    c.target = sel === "N" ? "N" : sel === "R" ? "R" : g; c.phase = "open";
+  }
+  return "ok";
+}
+
+function startAMT(c) {
+  if (c.running) { c.running = false; return "off"; }
+  if (c.sel !== "N") return "blocked";                         // starter only works in N
+  c.running = true; c.stalled = false; c.rpm = 850;
+  c.gear = "N"; c.clutch = 0; c.phase = "neutral"; c.target = "N";
+  return "on";
+}
+
+function stepAMT(c, dt) {
+  const foot = c.gas;
+  c.gas = Math.max(foot * c.throttle, c.blip);   // the computer can cut, or blip, the throttle
+  step(c, dt);
+  c.gas = foot;
+  amtControl(c, dt);
+}
+
+function amtControl(c, dt) {
+  c.shiftMsg = Math.max(0, c.shiftMsg - dt); c.blip = 0;
+  if (!c.running) { c.throttle = 1; c.clutch = Math.max(0, c.clutch - dt / 0.5); return; }   // clutch closes: the gear holds the car
+  const m = AMT_MODES[c.sel] ?? AMT_MODES.D, kmh = Math.abs(c.speed) * 3.6;
+  const move = (to, time) => { c.clutch += clamp(to - c.clutch, -dt / time, dt / time); };
+  // braking at low speed, or the engine about to be dragged down: keep the clutch open, as a driver would
+  const slowing = c.brake > 0.05 && kmh < 15;
+  if ((c.phase === "close" || c.phase === "drive") && (c.input < 900 || slowing)) c.phase = "launch";
+
+  if (c.phase === "open") {          // throttle off, clutch open, then move the lever
+    c.throttle = 0; move(1, m.open);
+    if (c.clutch < FULL) return;
+    if (c.gear !== c.target) { if (shift(c, c.target) !== "ok") c.target = c.gear; return; }
+    // changing down: blip the throttle so the engine meets the lower gear's speed
+    if (c.target !== "N" && kmh > 8 && c.rpm < c.input - 100) c.blip = 0.6;
+    if (c.synchro > 0) return;
+    c.phase = c.target === "N" ? "neutral" : kmh > 8 && !slowing ? "close" : "launch";
+    return;
+  }
+  if (c.phase === "neutral") { c.throttle = 1; move(0, 0.3); return; }
+  if (c.phase === "close") {         // clutch back in while the throttle returns
+    move(0, m.close); c.throttle = clamp(c.throttle + dt / m.close, 0, 1);
+    if (c.clutch <= 0.01) { c.phase = "drive"; c.throttle = 1; }
+    return;
+  }
+  if (c.phase === "launch") {        // pulling away: slip the clutch, holding the engine near a speed set by the accelerator
+    c.throttle = 1;
+    if (c.gear !== "1" && c.gear !== "R") { c.phase = "open"; c.target = "1"; return; }
+    const launch = 750 + c.gas * 1600;
+    const want = c.brake > 0.05 && kmh < 8 ? 0 : clamp(35 + (c.rpm - launch) * 0.3, 0, 200);
+    move(want <= 0 ? 1 : 0.75 - 0.45 * Math.sqrt(want / 200), 0.15);
+    if (Math.abs(c.rpm - c.input) < 80 && c.input > 1100 && c.brake < 0.05) c.phase = "close";
+    return;
+  }
+
+  // drive: clutch closed
+  c.throttle = 1; move(0, 0.2);
+  if (c.gear === "R") return;
+  const g = +c.gear, k = to => RATIOS[to] / RATIOS[g];
+  let want = g;
+  if (c.sel === "M") {
+    if (c.request) want = clamp(g + c.request, 1, 5);
+    if (want === g) c.request = 0;
+    if (c.rpm < 1100 && g > 1) want = g - 1;     // changes down by itself rather than labour the engine
+  } else {
+    const lo = m.down[0] + c.gas * (m.down[1] - m.down[0]), hi = m.up[0] + c.gas * (m.up[1] - m.up[0]);
+    if (g < 5 && c.brake < 0.05 && c.rpm > hi && c.rpm * k(g + 1) > lo + 150) want = g + 1;
+    else if (g > 1 && c.rpm < lo && c.rpm * k(g - 1) < hi - 200) want = g - 1;
+  }
+  if (want !== g) { c.phase = "open"; c.target = String(want); c.shiftFrom = g; c.shiftTo = want; c.shiftMsg = 2.5; c.request = 0; }
+}
+</script>
+
+<script>
+const $ = id => document.getElementById(id);
+let car = newCar(), automatic = false, kind = "manual";   // kind: manual, cvt or dct
+const pedal = { clutch:0, brake:0, gas:0 };   // where each pedal is now
+const held = {}, dragged = {};
+let holdClutch = false, gentle = true;
+
+/* ---------- messages ---------- */
+// parts: which outlines in the cutaway turn red. why: what happens inside the car. fix: the proper way.
+const FAULTS = {
+  grind:{ parts:["clutch","gearbox"], title:"Gear lever blocked: clutch not fully pressed",
+    why:"Until the clutch is fully down, the gearbox is not properly disconnected from the engine. Forcing it into gear would grind the engaging teeth and wear the synchronisers.",
+    fix:"Press the clutch to the floor, then change gear." },
+  reverse:{ parts:["gearbox","wheels"], title:"Reverse selected while rolling forward",
+    why:"Reverse would have to spin the shaft the opposite way to the wheels. In a manual it grinds and can damage the gear teeth; most automatics refuse it. This simulator blocks it.",
+    fix:"Brake to a complete stop (in a manual, also press the clutch), then select reverse." },
+  forward:{ parts:["gearbox","wheels"], title:"Forward gear selected while rolling backwards",
+    why:"The wheels and the gear would be turning in opposite directions.",
+    fix:"Stop the car first, then select a forward gear or D." },
+  overrev:{ parts:["gearbox","engine"], title:"Gear too low for this speed",
+    why:"The wheels would force the engine past its red line, which can bend valves. A real car would let you do it; this simulator blocks it.",
+    fix:"Brake to slow down first, then select the gear that suits the new speed. You can skip gears (for example 5th to 2nd)." },
+  startInGear:{ parts:["engine","gearbox"], title:"Starting the engine in gear",
+    why:"The starter motor would drive the wheels and the car would jump forward.",
+    fix:"Select neutral and press the clutch fully, then start. Many modern cars will not start unless the clutch is pressed." },
+  stall:{ parts:["engine","clutch"], title:"Stalled",
+    why:"Slow wheels, or a gear that was too high, dragged the engine to a stop through the clutch.",
+    fix:"Press the clutch, restart, select 1st, then release the clutch slowly through the biting point." },
+  dump:{ parts:["clutch","gearbox"], title:"Clutch released too suddenly",
+    why:"The friction plate slammed into the flywheel while they were turning at different speeds. The shock travels through the whole drivetrain.",
+    fix:"Lift the clutch smoothly and pause at the biting point." },
+  twoFeet:{ parts:["engine","wheels"], title:"Accelerator and brake pressed together",
+    why:"The engine pushes while the brakes hold back, wasting fuel and overheating the brakes.",
+    fix:"Take your foot off the accelerator before braking." },
+  flare:{ parts:["engine"], title:"Revving with the clutch pressed",
+    why:"Nothing is loading the engine, so it races. This wastes fuel and makes the next clutch release jerky.",
+    fix:"Ease off the accelerator while you change gear." },
+  highRevs:{ parts:["engine"], title:"Engine revving too high",
+    why:"Parts inside the engine are under heavy stress and fuel is being wasted.",
+    fix:"Ease off the accelerator, and change up if there is a higher gear." },
+  slip:{ parts:["clutch"], title:"Clutch slipping for too long",
+    why:"The friction plate is rubbing against the flywheel, building heat and wearing away. Slipping it at walking pace (clutch control) is fine; above that it is not.",
+    fix:"Once the car is past walking pace, release the clutch fully and take your foot off it." },
+  startNotPark:{ parts:["engine","gearbox"], title:"Starting the engine in D or R",
+    why:"An automatic will only start in P or N, so the car cannot drive off as the engine fires.",
+    fix:"Select P (N in an AMT, which has no P), keep your foot on the brake, then start." },
+  parkLock:{ parts:["gearbox"], title:"Selector locked in P: brake not pressed",
+    why:"Automatics have a brake-shift interlock. The selector will not leave P until the brake is pressed, so the car cannot lurch off by accident.",
+    fix:"Press and hold the brake, then select D or R." },
+  parkMoving:{ parts:["gearbox","wheels"], title:"P selected while moving",
+    why:"P drops a metal pawl into a toothed ring on the output. While the car is moving it would ratchet or snap. Most cars ignore or refuse it; this simulator blocks it.",
+    fix:"Stop completely with the brake, then select P." },
+  amtBrake:{ parts:["gearbox"], title:"Gear not engaged: brake not pressed",
+    why:"An AMT will only engage a gear from N with your foot on the brake, so the car cannot lurch off as the clutch bites.",
+    fix:"Press and hold the brake, then select D, M or R." },
+  creepNoBrake:{ parts:["wheels"], title:"D or R selected without the brake",
+    why:"As soon as D or R is selected, the gearbox sends a little engine power to the wheels (through the torque converter, or in a DCT by slipping a clutch) and the car starts to creep.",
+    fix:"Keep your right foot on the brake whenever you select D or R." },
+  lowFast:{ parts:["engine","gearbox"], title:"Using L at speed",
+    why:"L holds the pulleys near their lowest ratio, so at this speed the engine is kept spinning very fast. It wastes fuel and works the engine hard. (The car will not let L over-rev the engine.)",
+    fix:"Select D. Use L only for long steep descents, steep climbs or towing, at low speed." },
+  coastN:{ parts:["gearbox"], title:"Driving along in N",
+    why:"In N the engine is disconnected: there is no engine braking, and no power if you need it. It does not save fuel in a modern car.",
+    fix:"Select D and leave it there while you drive." },
+  paddleHigh:{ parts:["gearbox","engine"], title:"Change down refused",
+    why:"That gear would push the engine past its red line, so the gearbox computer ignores the paddle to protect the engine.",
+    fix:"Slow down first, then change down." },
+  paddleLow:{ parts:["gearbox","engine"], title:"Change up refused",
+    why:"In that gear the engine would turn too slowly to pull and would labour, so the gearbox computer ignores the paddle.",
+    fix:"Build up more speed first, then change up." },
+  coast:{ parts:["clutch","gearbox"], title:"Coasting out of gear",
+    why:"With the engine disconnected there is no engine braking, and you cannot accelerate if you need to.",
+    fix:"Select a suitable gear and release the clutch." }
+};
+for (const [g, kmh] of Object.entries(MIN_KMH))
+  FAULTS["tooSlow" + g] = { parts:["gearbox","engine"], title:`Too slow for gear ${g}`,
+    why:`Gear ${g} needs at least ${kmh} km/h. Below that the engine turns too slowly to pull the car: it labours and judders, and if the car slows further it stalls.`,
+    fix: (g === "2" ? "Use 1st until you reach 15 km/h." : `Change down, and select gear ${g} only above ${kmh} km/h.`) + " If you are stopping, press the clutch fully." };
+// one-off mistakes stay on screen long enough to read
+const HOLD_MS = 5000, recent = {};
+function flag(key) { recent[key] = performance.now() + HOLD_MS; }
+function clearFlags() { for (const k in recent) delete recent[k]; }
+const SELECT = { manual:["12345RN", shift], cvt:["PRNDSL", shiftCVT], dct:["PRNDSM", shiftDCT], tc:["PRNDSM", shiftTC], amt:["RNDM", shiftAMT] };
+function select(g) {
+  const [allowed, fn] = SELECT[kind];
+  if (!allowed.includes(g)) return;
+  const r = fn(car, g);
+  if (r === "creep") { clearFlags(); flag("creepNoBrake"); }
+  else if (FAULTS[r]) flag(r); else if (r === "ok") clearFlags();
+}
+function ignition() {
+  const r = kind === "amt" ? startAMT(car) : automatic ? startCVT(car) : startEngine(car);
+  if (r === "blocked") flag(automatic ? "startNotPark" : "startInGear"); else if (r === "on") clearFlags();
+}
+// DCT paddles: + changes up, − changes down. Pressing one in D or S switches to M.
+function paddle(dir) {
+  if (!car.running) return;
+  if (kind === "amt") {
+    if (!amtForward(car)) return;
+    car.sel = "M";
+    if (car.phase === "open") return;   // a change is already under way
+    const g = +car.gear, to = g + dir;
+    if (!(g >= 1) || to < 1 || to > 5) return;
+    if (dir < 0 && amtFromWheels(car, to) > 6200) return flag("paddleHigh");
+    if (dir > 0 && amtFromWheels(car, to) < 1150) return flag("paddleLow");
+    car.request = dir; return;
+  }
+  if ((kind !== "dct" && kind !== "tc") || !dctForward(car)) return;
+  car.gear = "M";
+  const dct = kind === "dct", g = dct ? car[car.active] : car.step, to = g + dir;
+  if (typeof g !== "number" || to < 1 || to > (dct ? 7 : 6)) return;
+  const rpmIn = dct ? fromWheels(car, to) : tcFromWheels(car, to);
+  if (dir < 0 && rpmIn > 6200) return flag("paddleHigh");
+  // a DCT refuses once its clutch is closed; a torque converter car lets you pull away in 2nd (useful on snow)
+  if (dir > 0 && rpmIn < 1100 && (dct ? car.locked : Math.abs(car.speed) * 3.6 > 8)) return flag("paddleLow");
+  car.request = dir;
+}
+
+const ORD = n => n === "R" ? "reverse" : n + ({ 1:"st", 2:"nd", 3:"rd" }[n] ?? "th");
+function explainDCT() {
+  const g = car.gear, kmh = Math.abs(car.speed) * 3.6, rpm = Math.round(car.rpm / 100) * 100;
+  if (!car.running) return `<b>Engine off.</b> With the selector in P and your foot on the brake, press <kbd>${keyName(bind.start)}</kbd> to start. The starter only works in P or N.`;
+  if (g === "P") return "<b>Park.</b> A parking pawl has dropped into a toothed ring on the output, so the wheels are locked. Both clutches are open. To move the selector out of P you must press the brake.";
+  if (g === "N") return kmh > 1
+    ? "<b>Rolling in neutral.</b> Both clutches are open, so the engine is not connected to the wheels. Select D."
+    : "<b>Neutral.</b> Both clutches are open, so the engine spins on its own and no power reaches the gears. The car can roll: hold the brake or select P.";
+  const act = car.active, oth = act === "odd" ? "even" : "odd", n = car[act];
+  const num = act === "odd" ? 1 : 2, other = 3 - num;
+  const name = { R:"Reverse", D:"Drive", S:"Sport (S)", M:"Manual (M)" }[g];
+  const ready = car[oth] ? `${ORD(car[oth]).replace(/^r/, "R")} is already engaged on the ${oth} shaft, waiting with clutch ${other} open.`
+    : `A collar on the ${oth} shaft is sliding across to engage ${ORD(car.preTo)}.`;
+  if (kmh < 0.5 && car.brake > 0.05) return `<b>${name}, held on the brake.</b> ${ORD(n).replace(/^\w/, s => s.toUpperCase())} is engaged, but clutch ${num} is fully open. With no torque converter, nothing connects the engine to the wheels, so it cannot stall. Ease off the brake and the computer closes the clutch slightly so the car creeps.`;
+  if (n === "R") return `<b>Reversing.</b> Reverse sits on the even shaft and is driven through clutch 2; a small idler gear turns the drive backwards. 1st waits on the odd shaft, so changing from R to D is quick.`;
+  if (car.hesitate > 0) return `<b>Gearbox hesitated.</b> The ${act} shaft was driving and the ${oth} shaft had ${ORD(car.guessWas)} ready, but ${ORD(car.wantGear)} was needed. Its collar had to slide across first, and only then could the clutches swap. This is why a DCT can pause for a moment when you suddenly press the accelerator hard.`;
+  if (!car.locked) return car.gas < 0.05
+    ? `<b>Creeping.</b> Clutch ${num} is slipping slightly, so a little engine power moves the car at walking pace. Unlike a torque converter, this heats and wears the clutch: never hold the car still on a slope with the accelerator. Use the brake.`
+    : `<b>Pulling away in ${ORD(n)}.</b> The computer slips clutch ${num}, holding the engine near ${rpm} rpm, and closes it fully once both sides turn at the same speed. It is a perfect clutch release, done for you.`;
+  if (car.brake > 0.05) return `<b>Braking in ${ORD(n)}.</b> The gearbox changes down one gear at a time as the car slows, with the next gear down already waiting on the other shaft. Near walking pace clutch ${num} opens, so the engine cannot stall.`;
+  if (car.shiftMsg > 0) return `<b>Changed from ${ORD(car.shiftFrom)} to ${ORD(n)}.</b> ${ORD(n).replace(/^\w/, s => s.toUpperCase())} was already engaged on the ${act} shaft. Clutch ${other} opened while clutch ${num} closed at the same moment, in about ${Math.round((DCT_MODES[g]?.time ?? 0.25) * 1000)} ms, so the drive to the wheels never stopped.`;
+  if (g === "M") return car.rpm > 6300
+    ? `<b>M: ${ORD(n)}, at the rev limiter.</b> In M the gearbox does not change up for you. Press <kbd>${keyName(bind.up)}</kbd> to change up.`
+    : `<b>Manual mode (M), ${ORD(n)}.</b> You pick the gear: <kbd>${keyName(bind.up)}</kbd> changes up, <kbd>${keyName(bind.down)}</kbd> down. The computer still works both clutches, refuses a change that would over-rev or labour the engine, and changes down by itself before the engine would stall. ${ready}`;
+  if (g === "S") return `<b>Sport (S), ${ORD(n)}.</b> S changes up later and down sooner, and swaps the clutches about twice as fast, so the engine stays in its strong range (now ${rpm} rpm). It uses more fuel than D. ${ready}`;
+  if (car.torque < -5) return `<b>Off the accelerator in ${ORD(n)}.</b> Clutch ${num} stays closed, so the wheels turn the engine and it gives engine braking. ${ready}`;
+  return `<b>Driving in D, ${ORD(n)}.</b> Power flows through clutch ${num} and the ${act} input shaft. ${ready} A gear change only swaps which clutch is closed, which is why a DCT changes gear faster than any driver can.`;
+}
+
+function explainAuto() {
+  const g = car.gear, kmh = Math.abs(car.speed) * 3.6, ratio = car.cvt.toFixed(2);
+  if (!car.running) return `<b>Engine off.</b> With the selector in P and your foot on the brake, press <kbd>${keyName(bind.start)}</kbd> to start. The starter only works in P or N.`;
+  if (g === "P") return "<b>Park.</b> A parking pawl has dropped into a toothed ring on the output, so the wheels are locked. To move the selector out of P you must press the brake.";
+  if (g === "N") return kmh > 1
+    ? "<b>Rolling in neutral.</b> The forward/reverse set is free, so the engine is not connected to the wheels. Select D."
+    : "<b>Neutral.</b> The engine turns the torque converter, but the forward/reverse set is free, so no power reaches the pulleys. The car can roll: hold the brake or select P.";
+  const name = { R:"Reverse", D:"Drive", S:"Sport (S)", L:"Low (L)" }[g], rpm = Math.round(car.rpm / 100) * 100;
+  if (kmh < 0.5 && car.brake > 0.05) return `<b>${name}, held on the brake.</b> The torque converter is slipping: the engine idles while the turbine and wheels stay still. The oil just churns, so the engine cannot stall. Ease off the brake and the car creeps.`;
+  if (g === "R") return "<b>Reversing.</b> A planetary gear set in front of the pulleys turns the drive backwards. The pulleys stay at their lowest ratio.";
+  if (car.brake > 0.05) return `<b>Braking in ${g}.</b> The lock-up clutch opens and the pulleys move back towards their lowest ratio as the car slows (now ${ratio}:1), ready to pull away again.`;
+  if (car.lock < 0.5) return `<b>Pulling away.</b> The torque converter is slipping${car.tr > 1.05 ? ` and multiplying the engine's turning force by ${car.tr.toFixed(1)}×` : ""}. The pulleys are at their lowest ratio, ${ratio}:1: small on the engine side, large on the wheel side.`;
+  if (g === "L") return car.cvt < MODES.L.most - 0.05
+    ? `<b>Low (L), waiting.</b> At this speed the full low range would over-rev the engine, so the CVT holds ${ratio}:1 (${rpm} rpm) and goes lower as the car slows.`
+    : `<b>Low (L).</b> The pulleys are held at ${ratio}:1 or lower, so the engine turns fast (${rpm} rpm). Off the accelerator this gives strong engine braking, which saves the brakes on long, steep descents. On the accelerator it gives the most pulling power, for steep climbs or towing.`;
+  if (car.gas > 0.6) return `<b>Hard acceleration${g === "S" ? " in S" : ""}.</b> The CVT holds the engine near ${Math.round(car.rpm / 100) * 100} rpm, where it is strongest, and changes ratio (now ${ratio}:1) as the car speeds up. The engine note stays steady while the speed rises: the CVT's “rubber band” feel. Many modern CVTs imitate gear changes here so it feels familiar.`;
+  if (g === "S") return car.gas < 0.05
+    ? `<b>Sport (S), off the accelerator.</b> S keeps the engine at higher revs than D (now ${rpm} rpm, ratio ${ratio}:1), so engine braking is stronger.`
+    : `<b>Sport (S).</b> The CVT keeps the engine at higher revs (now ${rpm} rpm, ratio ${ratio}:1) so it responds the moment you press the accelerator. It uses more fuel than D.`;
+  if (car.gas < 0.05) return `<b>Off the accelerator.</b> The pulleys move towards overdrive (now ${ratio}:1) and the engine gives gentle engine braking.`;
+  return `<b>Driving in D, lock-up clutch engaged.</b> The converter is bypassed, so the engine drives the primary pulley directly. Belt ratio ${ratio}:1${car.cvt < 1 ? ": overdrive, the wheel-side pulley turns faster than the engine" : ""}. There are no gear changes: the pulleys change size smoothly.`;
+}
+
+function explainTC() {
+  const g = car.gear, kmh = Math.abs(car.speed) * 3.6, rpm = Math.round(car.rpm / 100) * 100, n = car.step;
+  if (!car.running) return `<b>Engine off.</b> With the selector in P and your foot on the brake, press <kbd>${keyName(bind.start)}</kbd> to start. The starter only works in P or N.`;
+  if (g === "P") return "<b>Park.</b> A parking pawl has dropped into a toothed ring on the output, so the wheels are locked. To move the selector out of P you must press the brake.";
+  if (g === "N") return kmh > 1
+    ? "<b>Rolling in neutral.</b> No shift element is applied, so the gearsets spin freely and the engine is not connected to the wheels. Select D."
+    : "<b>Neutral.</b> The engine turns the torque converter, but no shift element is applied, so no power reaches the wheels. The car can roll: hold the brake or select P.";
+  const name = { R:"Reverse", D:"Drive", S:"Sport (S)", M:"Manual (M)" }[g], els = TC_APPLY[g === "R" ? "R" : n];
+  const uses = `${ELEMENTS[els[0]]} ${els[0]} and ${ELEMENTS[els[1]]} ${els[1]}`;
+  if (kmh < 0.5 && car.brake > 0.05) return `<b>${name}, held on the brake.</b> ${g === "R" ? "Reverse" : "1st"} is selected (${uses} applied). The torque converter is slipping: the engine idles while the turbine and wheels stay still, and the oil just churns, so the engine cannot stall. Ease off the brake and the car creeps.`;
+  if (g === "R") return `<b>Reversing.</b> Clutch B and brake D lock parts of the gearsets so the output turns backwards, ${Math.abs(TC_RATIOS.R)} times slower than the turbine.`;
+  if (car.shiftMsg > 0) {
+    const a = TC_APPLY[car.shiftFrom], b = TC_APPLY[n], off = [...a].find(e => !b.includes(e)), on = [...b].find(e => !a.includes(e));
+    return `<b>Changed from ${ORD(car.shiftFrom)} to ${ORD(n)}.</b> ${ELEMENTS[off][0].toUpperCase() + ELEMENTS[off].slice(1)} ${off} released while ${ELEMENTS[on]} ${on} applied, overlapping for about ${Math.round(TC_MODES[g].time * 1000)} ms so the power kept flowing. The lock-up clutch opened for the change, so the oil in the torque converter softened it.`;
+  }
+  if (car.brake > 0.05) return `<b>Braking in ${ORD(n)}.</b> The lock-up clutch opens and the gearbox changes down as the car slows, ending in 1st ready to pull away. The torque converter lets the wheels stop while the engine idles.`;
+  if (car.lock < 0.5) return car.gas < 0.05 && kmh < 10
+    ? `<b>Creeping in 1st.</b> The torque converter passes a little idle power to the wheels. That is normal and harmless: it is oil slipping, not a clutch wearing.`
+    : `<b>${car.gas > 0.85 ? "Hard acceleration" : "Pulling away"} in ${ORD(n)}.</b> The torque converter is slipping${car.tr > 1.05 ? ` and multiplying the engine's turning force by ${car.tr.toFixed(1)}×` : ""}. ${uses[0].toUpperCase() + uses.slice(1)} are applied. ${car.gas > 0.85 && n >= 2 ? "The lock-up clutch stays open for full power." : "Once cruising in 2nd or higher, the lock-up clutch will close."}`;
+  if (g === "M") return car.rpm > 6300
+    ? `<b>M: ${ORD(n)}, at the rev limiter.</b> In M the gearbox does not change up for you. Press <kbd>${keyName(bind.up)}</kbd> to change up.`
+    : `<b>Manual mode (M), ${ORD(n)}.</b> You pick the gear: <kbd>${keyName(bind.up)}</kbd> changes up, <kbd>${keyName(bind.down)}</kbd> down. The gearbox refuses a change that would over-rev or labour the engine, and changes down by itself if the engine gets too slow.`;
+  if (g === "S") return `<b>Sport (S), ${ORD(n)}.</b> S changes up later and down sooner, and changes faster, so the engine stays in its strong range (now ${rpm} rpm). It uses more fuel than D.`;
+  if (car.gas < 0.05) return `<b>Off the accelerator in ${ORD(n)}.</b> The lock-up clutch is closed, so the wheels turn the engine and it gives engine braking.`;
+  return `<b>Driving in D, ${ORD(n)}, lock-up clutch closed.</b> The converter is bypassed, so the engine drives the gearsets directly with no slip. ${uses[0].toUpperCase() + uses.slice(1)} are applied, giving ${TC_RATIOS[n]}:1${TC_RATIOS[n] < 1 ? " (overdrive: the output turns faster than the engine)" : TC_RATIOS[n] === 1 ? "" : ""}.`;
+}
+
+function explainAMT() {
+  const g = car.gear, sel = car.sel, kmh = Math.abs(car.speed) * 3.6, rpm = Math.round(car.rpm / 100) * 100;
+  if (!car.running && sel !== "N") return `<b>Engine off, gear still engaged.</b> The gear holds the car, so this is how to park: keep the handbrake on. To restart, press the brake and select N.`;
+  if (!car.running) return `<b>Engine off.</b> With the selector in N and your foot on the brake, press <kbd>${keyName(bind.start)}</kbd> to start. The starter only works in N.`;
+  if (sel === "N") return kmh > 1
+    ? "<b>Rolling in neutral.</b> The computer has moved the gearbox to neutral, so the engine is not connected to the wheels. Select D."
+    : "<b>Neutral.</b> The clutch is closed but no gear is engaged, so the engine spins on its own. An AMT has no P, so do not park in N: switch off in D or R with the handbrake on.";
+  if (car.phase === "open" && car.target !== g)
+    return `<b>The computer is changing gear.</b> Just as you would in the manual: throttle off, clutch fully open, ${car.synchro > 0 ? "and now the lever is moving" : "then the lever moves"} to ${car.target === "N" ? "neutral" : car.target === "R" ? "reverse" : ORD(+car.target)}.`;
+  if (kmh < 0.5 && car.brake > 0.05) return `<b>${sel === "R" ? "Reverse" : "1st"}, held on the brake.</b> The computer holds the clutch fully open, as your left foot would, with ${sel === "R" ? "reverse" : "1st"} engaged. Ease off the brake and it brings the clutch up to the biting point so the car creeps.`;
+  if (car.shiftMsg > 0) {
+    const down = car.shiftTo < car.shiftFrom;
+    return `<b>Changed from ${ORD(car.shiftFrom)} to ${ORD(car.shiftTo)}.</b> The computer did what a driver does: cut the throttle, opened the clutch, moved the lever${down ? ", blipped the throttle to match the engine to the lower gear" : ""}, then closed the clutch again. Power to the wheels stopped for nearly a second, which is why an AMT car nods during a change.${down ? "" : " Easing off the accelerator slightly as it changes up makes it smoother."}`;
+  }
+  if (car.phase === "launch" || car.phase === "close" && kmh < 25) return car.gas < 0.05 && car.phase === "launch"
+    ? `<b>Creeping.</b> The computer holds the clutch at the biting point, so a little engine power moves the car at walking pace. That wears the clutch: in traffic or on a slope, hold the car with the brake.`
+    : `<b>Pulling away in ${g === "R" ? "reverse" : ORD(+g)}.</b> The computer lets the clutch up through the biting point, slipping it while the engine holds near ${rpm} rpm, like a careful driver.`;
+  if (g === "R") return "<b>Reversing.</b> The computer has engaged reverse; a small idler gear flips the direction of rotation.";
+  if (car.brake > 0.05) return `<b>Braking in ${ORD(+g)}.</b> The computer changes down as the car slows, and opens the clutch before the engine would stall.`;
+  if (sel === "M") return `<b>Manual mode (M), ${ORD(+g)}.</b> You pick the gear: <kbd>${keyName(bind.up)}</kbd> changes up, <kbd>${keyName(bind.down)}</kbd> down. The computer still works the clutch and the lever, refuses a change that would over-rev or labour the engine, and changes down by itself if the engine gets too slow.`;
+  if (car.torque < -5) return `<b>Off the accelerator in ${ORD(+g)}.</b> The clutch is closed, so the wheels turn the engine and it gives engine braking, exactly as in the manual car.`;
+  return `<b>Driving in D, ${ORD(+g)}.</b> The clutch is closed and the drive is exactly the manual car's: engine → clutch → gearbox → differential → wheels. The computer will change up at about ${Math.round((AMT_MODES.D.up[0] + car.gas * (AMT_MODES.D.up[1] - AMT_MODES.D.up[0])) / 100) * 100} rpm; press the accelerator harder and it waits longer.`;
+}
+
+function explain() {
+  const e = engagement(car.clutch), g = car.gear, name = g === "R" ? "reverse" : "gear " + g;
+  if (!car.running) return `<b>Engine off.</b> Press <kbd>${keyName(bind.start)}</kbd> to start. Nothing turns until the engine does.`;
+  if (car.synchro > 0) return g === "R"
+    ? "<b>Changing into reverse.</b> The sleeve slides into the reverse gear and locks it to the output shaft. The car must be stopped first. Many cars have no synchroniser on reverse, so if it crunches, pause a moment with the clutch down."
+    : `<b>Changing into ${name}.</b> The sleeve slides towards the gear. Its synchroniser first matches their speeds, then the teeth lock the gear to the output shaft.`;
+  if (e === 0) return `<b>Clutch pressed: disconnected.</b> The pressure plate has moved back, so the friction plate is free of the flywheel. The engine spins on its own and no power reaches the gearbox. ${car.clutch < FULL ? "Press it all the way to the floor before moving the gear lever." : g === "N" ? "You can now select a gear." : "This is the moment to change gear."}`;
+  if (g === "N") return "<b>Neutral.</b> The clutch is turning the input shaft and layshaft, but no sleeve is locked to a gear. The gears on the output shaft spin freely, so the wheels get no power.";
+  if (Math.abs(car.rpm - car.input) > 60) {
+    return e < 1
+      ? "<b>Biting point.</b> The friction plate is touching the flywheel and slipping. It passes on some of the engine's turning force and gradually brings the wheels up to speed."
+      : "<b>Clutch catching up.</b> The two sides are still turning at different speeds and are pulling each other into step.";
+  }
+  if (car.lugging && car.torque > 0) return `<b>Engine labouring in ${name}.</b> The engine is turning too slowly to pull well and the car judders. Change down a gear.`;
+  if (car.torque < -5) return `<b>Engine braking in ${name}.</b> You are off the accelerator, so the wheels are turning the engine and it holds the car back.`;
+  const hint = car.rpm > 3500 && g !== "5" && g !== "R" ? " The revs are getting high: change up soon." : "";
+  return `<b>Driving in ${name}.</b> Engine → clutch → gearbox → differential → wheels. The engine turns ${Math.abs(RATIOS[g] * FINAL).toFixed(1)} times for every turn of the wheels.${g === "4" ? " In 4th the input and output shafts are locked directly together." : ""}${g === "R" ? " A small idler gear flips the direction of rotation." : ""}${hint}`;
+}
+
+/* ---------- key bindings ---------- */
+const ACTIONS = { clutch:"Clutch", brake:"Brake", gas:"Accelerator", hold:"Hold clutch down", start:"Start / stop engine",
+  g1:"1st gear", g2:"2nd gear", g3:"3rd gear", g4:"4th gear", g5:"5th gear", gR:"Reverse", gN:"Neutral",
+  gP:"Park (automatic)", gD:"Drive (automatic)", gS:"Sport S (automatic)", gL:"Low L (CVT)",
+  gM:"Manual M (automatic)", up:"Paddle + (automatic)", down:"Paddle − (automatic)" };
+const DEFAULTS = { clutch:"Space", brake:"ArrowDown", gas:"ArrowUp", hold:"KeyV", start:"KeyS",
+  g1:"Digit1", g2:"Digit2", g3:"Digit3", g4:"Digit4", g5:"Digit5", gR:"KeyR", gN:"KeyN", gP:"KeyP", gD:"KeyD", gS:"KeyT", gL:"KeyL",
+  gM:"KeyM", up:"Equal", down:"Minus" };
+const STORE = "gearbox-keys";
+let bind = { ...DEFAULTS }, waiting = null;
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE));
+  for (const a in DEFAULTS) if (typeof saved?.[a] === "string") bind[a] = saved[a];
+  // keys saved under older defaults: move clutch, brake and accelerator across
+  for (const [a, old] of [["clutch","KeyZ"], ["brake","KeyX"], ["gas","KeyC"]])
+    if (bind[a] === old && !Object.values(bind).includes(DEFAULTS[a])) bind[a] = DEFAULTS[a];
+} catch { /* storage blocked or damaged: keep the defaults */ }
+
+const NAMES = { ArrowUp:"↑", ArrowDown:"↓", ArrowLeft:"←", ArrowRight:"→", ShiftLeft:"L Shift", ShiftRight:"R Shift",
+  Semicolon:";", Quote:"'", Comma:",", Period:".", Slash:"/", Backslash:"\\", BracketLeft:"[", BracketRight:"]", Minus:"-", Equal:"=", Backquote:"`" };
+const keyName = code => NAMES[code] ?? code.replace(/^(Key|Digit)/, "").replace(/^Numpad/, "Num ");
+// number-pad digits behave like the top-row digits
+const keyCode = e => e.code.replace(/^Numpad(\d)$/, "Digit$1");
+
+function renderKeys() {
+  document.querySelectorAll("kbd[data-k]").forEach(k => k.textContent = keyName(bind[k.dataset.k]));
+  document.querySelectorAll("#binds button").forEach(b => b.textContent = b.dataset.a === waiting ? "Press a key…" : keyName(bind[b.dataset.a]));
+}
+function saveKeys() { try { localStorage.setItem(STORE, JSON.stringify(bind)); } catch { /* not saved */ } }
+
+for (const [a, label] of Object.entries(ACTIONS)) {
+  const span = document.createElement("span"), b = document.createElement("button");
+  span.textContent = label; b.dataset.a = a;
+  b.onclick = () => { waiting = a; $("bindNote").textContent = "Press the key for " + label + ". Esc cancels."; renderKeys(); };
+  $("binds").append(span, b);
+}
+function assign(e) {
+  e.preventDefault();
+  const code = keyCode(e);
+  if (code === "Escape") $("bindNote").textContent = "Cancelled.";
+  else if (!code || code === "Tab" || /^(Meta|Control|Alt|OS)/.test(code) || e.metaKey || e.ctrlKey || e.altKey) {
+    $("bindNote").textContent = "That key is used by the browser. Try another."; return;
+  } else {
+    // if another control already uses this key, the two swap so nothing is left without one
+    const other = Object.keys(bind).find(a => a !== waiting && bind[a] === code);
+    if (other) bind[other] = bind[waiting];
+    bind[waiting] = code;
+    $("bindNote").textContent = other ? `${ACTIONS[other]} now uses ${keyName(bind[other])}.` : "Saved.";
+    saveKeys();
+  }
+  waiting = null; renderKeys();
+}
+function releaseKeys() { for (const k in held) held[k] = false; }
+$("keys").onclick = () => { releaseKeys(); $("bindNote").textContent = ""; $("settings").showModal(); };
+$("closeKeys").onclick = () => $("settings").close();
+$("settings").onclose = () => { waiting = null; renderKeys(); };
+$("settings").oncancel = e => { if (waiting) e.preventDefault(); };
+$("defaults").onclick = () => { bind = { ...DEFAULTS }; waiting = null; saveKeys(); $("bindNote").textContent = "Default keys restored."; renderKeys(); };
+renderKeys();
+
+/* ---------- controls ---------- */
+const GATE = { 1:[45,25], 2:[45,125], 3:[105,25], 4:[105,125], 5:[165,25], R:[165,125], N:[105,75] };
+for (const [g, [x, y]] of Object.entries(GATE)) {
+  const b = document.createElement("button");
+  b.textContent = g; b.dataset.g = g;
+  b.style.left = x + "px"; b.style.top = y + "px";
+  b.onclick = () => select(g);
+  $("gate").insertBefore(b, $("knob"));
+}
+
+const NEW_CAR = { manual:newCar, cvt:newCVT, dct:newDCT, tc:newTC, amt:newAMT };
+const VIEW_LABEL = { manual:"Cutaway of engine, clutch, gearbox, differential and wheels",
+  cvt:"Cutaway of engine, torque converter, CVT pulleys and belt, differential and wheels",
+  amt:"Cutaway of engine, clutch and gearbox worked by a computer, differential and wheels",
+  tc:"Cutaway of engine, torque converter, planetary gearsets and shift elements, differential and wheels",
+  dct:"Cutaway of engine, twin clutch, odd and even input shafts, output shaft, differential and wheels" };
+function setMode(k) {
+  kind = k; automatic = k !== "manual";
+  car = NEW_CAR[k]();
+  $("view").setAttribute("aria-label", VIEW_LABEL[k]); Object.assign(pedal, { clutch:0, brake:0, gas:0 }); setHold(false); clearFlags(); releaseKeys();
+  document.body.classList.toggle("auto", automatic);
+  document.body.classList.toggle("cvt", k === "cvt"); document.body.classList.toggle("dct", k === "dct"); document.body.classList.toggle("tc", k === "tc"); document.body.classList.toggle("amt", k === "amt");
+  $("selector").replaceChildren(...[...(k === "cvt" ? "PRNDSL" : k === "amt" ? "RNDM" : "PRNDSM")].map(g => {
+    const b = document.createElement("button");
+    b.textContent = g; b.dataset.s = g; b.onclick = () => select(g);
+    return b;
+  }));
+  for (const [id, on] of [["manualMode", k === "manual"], ["cvtMode", k === "cvt"], ["dctMode", k === "dct"], ["tcMode", k === "tc"], ["amtMode", k === "amt"]]) { $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on); }
+}
+$("manualMode").onclick = () => setMode("manual");
+$("cvtMode").onclick = () => setMode("cvt");
+$("dctMode").onclick = () => setMode("dct");
+$("tcMode").onclick = () => setMode("tc");
+$("amtMode").onclick = () => setMode("amt");
+$("padUp").onclick = () => paddle(1);
+$("padDown").onclick = () => paddle(-1);
+function setHold(v) { holdClutch = v; $("hold").classList.toggle("on", v); }
+$("hold").onclick = () => setHold(!holdClutch);
+$("release").onclick = () => { gentle = !gentle; $("release").textContent = "Clutch release: " + (gentle ? "gentle" : "sudden"); };
+$("start").onclick = ignition;
+$("reset").onclick = () => { car = NEW_CAR[kind](); Object.assign(pedal, { clutch:0, brake:0, gas:0 }); setHold(false); clearFlags(); };
+
+// each car ignores the controls it does not have
+const UNUSED = { manual:["gP","gD","gS","gL","gM","up","down"],
+  cvt:["clutch","hold","g1","g2","g3","g4","g5","gM","up","down"],
+  dct:["clutch","hold","g1","g2","g3","g4","g5","gL"],
+  tc:["clutch","hold","g1","g2","g3","g4","g5","gL"],
+  amt:["clutch","hold","g1","g2","g3","g4","g5","gL","gP","gS"] };
+addEventListener("keydown", e => {
+  if ($("settings").open) { if (waiting) assign(e); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const code = keyCode(e), action = Object.keys(bind).find(a => bind[a] === code);
+  if (!action) return;
+  e.preventDefault(); // stop Space or arrows from also scrolling or pressing a button
+  // each car ignores the controls it does not have
+  if (UNUSED[kind].includes(action)) return;
+  if (action in pedal) held[action] = true;
+  if (e.repeat) return;
+  if (action === "start") ignition();
+  else if (action === "hold") setHold(!holdClutch);
+  else if (action === "up" || action === "down") paddle(action === "up" ? 1 : -1);
+  else if (action[0] === "g" && action !== "gas") select(action.slice(1));
+});
+addEventListener("keyup", e => {
+  const code = keyCode(e);
+  if (!$("settings").open && Object.values(bind).includes(code)) e.preventDefault(); // Space must not click a focused button
+  for (const name in pedal) if (bind[name] === code) held[name] = false;
+});
+addEventListener("blur", releaseKeys);
+
+document.querySelectorAll(".pedal").forEach(el => {
+  const name = el.dataset.p;
+  const move = ev => { const r = el.getBoundingClientRect(); dragged[name] = clamp((ev.clientY - r.top) / (r.height * .8), 0, 1); };
+  el.onpointerdown = ev => { el.setPointerCapture(ev.pointerId); move(ev); };
+  el.onpointermove = ev => { if (el.hasPointerCapture(ev.pointerId)) move(ev); };
+  el.onpointerup = el.onpointercancel = el.onlostpointercapture = () => delete dragged[name];
+});
+
+function movePedals(dt) {
+  for (const name in pedal) {
+    let target = held[name] ? 1 : dragged[name] ?? 0;
+    if (name === "clutch" && holdClutch) target = 1;
+    // the clutch goes down at once; everything else moves slowly so each stage can be watched
+    const down = { clutch:1000, brake:0.35, gas:0.25 }[name];
+    const biting = name === "clutch" && pedal.clutch > 0.3 && pedal.clutch < 0.8;
+    const up = name === "clutch" ? (gentle ? (biting ? 0.15 : 0.5) : 8) : name === "gas" ? 0.4 : 0.6;
+    pedal[name] += clamp(target - pedal[name], -up * dt, down * dt);
+    if (!(name === "clutch" && car.amt)) car[name] = pedal[name];   // in the AMT the computer works the clutch
+  }
+}
+
+/* ---------- drawing ---------- */
+const ctx = $("view").getContext("2d");
+ctx.scale(2, 2); // drawing coordinates are 1150 x 460
+const TOP = 190, LAY = 310, D = LAY - TOP, ORANGE = "#ff9f2e";
+const spin = { engine:0, input:0, lay:0, out:0, wheel:0, g1:0, g2:0, g3:0, g5:0, gR:0 };
+const sleeve = { a:0, b:0, c:0 };
+const GEARX = { 3:470, 2:535, 1:655, 5:720, R:850 };
+const SLEEVES = { a:{ x:415, left:"4", right:"3" }, b:{ x:595, left:"2", right:"1" }, c:{ x:785, left:"5", right:"R" } };
+
+function box(x, y, w, h, color, r = 4) { ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); }
+function line(x1, y1, x2, y2, color, w) { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+function text(s, x, y, color = "#93a1b3", size = 12, align = "center") {
+  ctx.fillStyle = color; ctx.font = `600 ${size}px system-ui, sans-serif`; ctx.textAlign = align; ctx.fillText(s, x, y);
+}
+// a rotating part seen from the side: the stripes move to show how fast it turns
+function drum(x, y, w, r, phase, color, active) {
+  if (active) { ctx.shadowColor = ORANGE; ctx.shadowBlur = 22; }
+  box(x - w / 2, y - r, w, r * 2, active ? ORANGE : color);
+  ctx.shadowBlur = 0;
+  for (let i = 0; i < 10; i++) {
+    const a = phase + i * Math.PI / 5;
+    if (Math.cos(a) > 0) line(x - w / 2 + 2, y + Math.sin(a) * (r - 2), x + w / 2 - 2, y + Math.sin(a) * (r - 2), "rgba(0,0,0,.45)", 1 + 2.5 * Math.cos(a));
+  }
+}
+function shaft(x1, x2, y, phase, active, h = 7) {
+  box(x1, y - h, x2 - x1, h * 2, active ? ORANGE : "#7d8a9d", 2);
+  ctx.save(); ctx.setLineDash([6, 10]); ctx.lineDashOffset = -phase * 8;
+  line(x1, y, x2, y, "rgba(0,0,0,.45)", 3); ctx.restore();
+}
+
+// outline round each part of the cutaway: green when treated properly, red when not
+const ZONES = { engine:[8,74,136,256], clutch:[148,66,132,368], gearbox:[285,62,610,368], wheels:[938,10,188,380] };
+function zones(bad) {
+  for (const [name, [x, y, w, h]] of Object.entries(ZONES)) {
+    const wrong = bad.has(name);
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, name === "gearbox" ? 22 : 12);
+    if (wrong) { ctx.fillStyle = "rgba(255,77,77,.14)"; ctx.fill(); }
+    ctx.strokeStyle = wrong ? "#ff4d4d" : "#3ddc84"; ctx.lineWidth = wrong ? 5 : 3; ctx.stroke();
+  }
+}
+
+// propshaft, differential, axle, wheels: the same in both cars
+function drawWheels(flowing, phase) {
+  shaft(935, 1020, TOP, phase, flowing);
+  shaft(1050, 1062, TOP, phase, flowing);
+  box(1041, 78, 18, 224, flowing ? ORANGE : "#7d8a9d", 3);
+  box(1016, TOP - 30, 68, 60, "#3d4a5e", 14);
+  text("differential", 975, TOP + 30);
+  const dir = car.speed < -.05 ? "reversing" : car.speed > .05 ? "rolling forward" : "stopped";
+  for (const y of [78, 302]) {
+    drum(1050, y, 110, 34, spin.wheel, "#2c343f", false);
+    ctx.strokeStyle = car.brake > .05 ? "#ffd24a" : "#566377"; ctx.lineWidth = car.brake > .05 ? 5 : 2;
+    ctx.beginPath(); ctx.roundRect(995, y - 34, 110, 68, 8); ctx.stroke();
+  }
+  text("WHEELS", 1050, 30, "#e8edf3");
+  text(dir, 1050, 356);
+  if (car.brake > .05) text("BRAKING", 1050, 376, "#ffd24a", 13);
+}
+
+/* CVT cutaway: torque converter, forward/reverse set, two pulleys and belt (seen face-on),
+   and a side view showing how each pulley's halves move to change the belt's radius */
+const cvtSpin = { prim:0, sec:0, belt:0 };
+const PX = 480, SX = 770, SUM = 100;   // pulley centres; belt radii always add up to SUM
+function pulley(x, phase, active) {
+  ctx.fillStyle = "#2b3542"; ctx.beginPath(); ctx.arc(x, TOP, 84, 0, 2 * Math.PI); ctx.fill();
+  ctx.strokeStyle = active ? ORANGE : "#465468"; ctx.lineWidth = 2; ctx.stroke();
+  for (let i = 0; i < 3; i++) { const a = phase + i * 2 * Math.PI / 3; line(x, TOP, x + Math.cos(a) * 80, TOP + Math.sin(a) * 80, "#3d4a5e", 6); }
+  ctx.fillStyle = "#7d8a9d"; ctx.beginPath(); ctx.arc(x, TOP, 10, 0, 2 * Math.PI); ctx.fill();
+}
+function belt(r1, r2, active) {
+  const a = Math.acos((r1 - r2) / (SX - PX));
+  ctx.beginPath();
+  ctx.moveTo(PX + r1 * Math.cos(a), TOP - r1 * Math.sin(a));
+  ctx.lineTo(SX + r2 * Math.cos(a), TOP - r2 * Math.sin(a));
+  ctx.arc(SX, TOP, r2, -a, a);
+  ctx.lineTo(PX + r1 * Math.cos(a), TOP + r1 * Math.sin(a));
+  ctx.arc(PX, TOP, r1, a, 2 * Math.PI - a);
+  ctx.closePath();
+  ctx.strokeStyle = active ? ORANGE : "#aab6c6"; ctx.lineWidth = 9; ctx.stroke();
+  ctx.save(); ctx.setLineDash([8, 10]); ctx.lineDashOffset = -cvtSpin.belt;
+  ctx.strokeStyle = "rgba(0,0,0,.5)"; ctx.lineWidth = 5; ctx.stroke(); ctx.restore();
+}
+// side view: two cone halves with the belt between; closer halves push the belt further out
+function sheaves(x, r) {
+  const axis = 425, hb = r * 0.8, H = 70, k = 0.2, s = 15 - k * hb;
+  line(x - 50, axis, x + 50, axis, "#7d8a9d", 4);
+  for (const side of [-1, 1]) {
+    const x0 = x + side * s, x1 = x + side * (s + k * H);
+    ctx.fillStyle = "#566377"; ctx.beginPath();
+    ctx.moveTo(x0, axis); ctx.lineTo(x1, axis - H); ctx.lineTo(x1 + side * 12, axis - H); ctx.lineTo(x1 + side * 12, axis);
+    ctx.closePath(); ctx.fill();
+  }
+  box(x - 15, axis - hb - 5, 30, 10, "#aab6c6", 2);
+}
+
+// torque converter: the same in the CVT and the planetary automatic
+function converter(flowing, driving) {
+  const locked = car.lock > 0.5;
+  drum(178, TOP, 26, 76, spin.engine, "#66758a", flowing);                       // impeller, turned by the engine
+  drum(212, TOP, 20, 68, spin.input, "#4f7fb8", flowing && !locked);              // turbine, turns the gearbox
+  box(191, TOP - 24, 10, 48, "#c9a24a", 3);                                       // stator
+  drum(240, TOP, 8, 62, locked ? spin.engine : spin.input, locked ? ORANGE : "#b5653a", locked && flowing);
+  text("TORQUE", 214, 84, "#e8edf3"); text("CONVERTER", 214, 97, "#e8edf3");
+  const tcState = !car.running ? ["ENGINE OFF", "#93a1b3"] : locked ? ["LOCKED UP", "#5fd68b"]
+    : !driving ? ["NO DRIVE", "#7cc4ff"] : car.tr > 1.05 ? [`SLIP ×${car.tr.toFixed(1)}`, "#ffd24a"] : ["SLIPPING", "#ffd24a"];
+  text(tcState[0], 214, 110, tcState[1], 11);
+  text("impeller", 214, 296); text("stator", 214, 312, "#c9a24a"); text("turbine", 214, 328); text("lock-up clutch", 214, 344);
+  text(`turbine ${Math.abs(Math.round(car.input))} rpm`, 214, 368, "#93a1b3", 11);
+}
+
+function drawCVT(dt, rate, flowing) {
+  const g = car.gear, locked = car.lock > 0.5, driving = drives(car) && car.running;
+  const secRpm = car.speed / WHEEL * CVT_FINAL * RPM, primRpm = secRpm * car.cvt;
+  const r1 = SUM / (1 + car.cvt), r2 = SUM - r1;
+  cvtSpin.prim += rate(primRpm); cvtSpin.sec += rate(secRpm); cvtSpin.belt += rate(primRpm) * r1;
+
+  converter(flowing, driving);
+
+  // forward / reverse planetary set
+  shaft(212, 300, TOP, spin.input, flowing);
+  box(300, TOP - 36, 62, 72, drives(car) ? "#4a5a70" : "#2b3542", 8);
+  text(g === "R" ? "REVERSE" : forward(g) ? "FORWARD" : "FREE", 331, TOP - 46, drives(car) ? ORANGE : "#93a1b3", 11);
+  text("F / R", 331, TOP + 4, "#e8edf3"); text("forward /", 331, TOP + 56, "#93a1b3", 11); text("reverse set", 331, TOP + 70, "#93a1b3", 11);
+  shaft(362, PX, TOP, cvtSpin.prim, flowing);
+
+  // pulleys and belt
+  shaft(SX, 935, TOP, cvtSpin.sec, flowing);
+  pulley(PX, cvtSpin.prim, flowing); pulley(SX, cvtSpin.sec, flowing);
+  belt(r1, r2, flowing);
+  text("CVT: TWO PULLEYS AND A STEEL BELT", 590, 52, "#e8edf3");
+  text("primary pulley (engine side)", PX, 292); text("secondary pulley (wheel side)", SX, 292);
+  text(`${car.cvt.toFixed(2)} : 1`, (PX + SX) / 2, TOP - 2, ORANGE, 18);
+  text((g === "L" ? "L, held low · " : g === "S" ? "S, sport · " : "") + (car.cvt > 2.4 ? "lowest ratio" : car.cvt < 1 ? "overdrive" : "ratio"), (PX + SX) / 2, TOP + 16, "#93a1b3", 11);
+  sheaves(PX, r1); sheaves(SX, r2);
+  text("side view: the halves squeeze together to push the belt outwards", 625, 446, "#93a1b3", 11);
+
+  pawl(cvtSpin.sec);
+  return cvtSpin.sec;
+}
+
+// parking pawl on the output: the same in both automatics
+function pawl(phase) {
+  const park = car.gear === "P";
+  ctx.fillStyle = "#3d4a5e"; ctx.beginPath(); ctx.arc(875, TOP, 20, 0, 2 * Math.PI); ctx.fill();
+  for (let i = 0; i < 8; i++) { const a = phase + i * Math.PI / 4; box(875 + Math.cos(a) * 21 - 3, TOP + Math.sin(a) * 21 - 3, 6, 6, "#566377", 1); }
+  line(855, TOP - 64, 875, park ? TOP - 22 : TOP - 44, park ? "#ffd24a" : "#566377", 6);
+  text("parking", 872, TOP - 84, park ? "#ffd24a" : "#93a1b3", 10); text("pawl", 872, TOP - 72, park ? "#ffd24a" : "#93a1b3", 10);
+  if (park) text("LOCKED", 875, TOP + 40, "#ffd24a", 11);
+}
+
+/* planetary automatic cutaway: torque converter, two planetary sets seen face-on, and the five shift elements */
+const tcSpin = { out:0, c1:0, c2:0, s2:0 };
+const ELEMENTS = { A:"clutch", B:"clutch", C:"brake", D:"brake", E:"clutch" };
+function planet(x, R, sun, carrier, ring, active, holdSun) {
+  const s = R * 0.32, p = (R - s) / 2 - 2, orbit = s + p + 1;
+  ctx.strokeStyle = active ? ORANGE : "#566377"; ctx.lineWidth = 10;
+  ctx.beginPath(); ctx.arc(x, TOP, R, 0, 2 * Math.PI); ctx.stroke();                       // ring gear
+  for (let i = 0; i < 16; i++) { const a = ring + i * Math.PI / 8; line(x + Math.cos(a) * (R - 5), TOP + Math.sin(a) * (R - 5), x + Math.cos(a) * (R + 5), TOP + Math.sin(a) * (R + 5), "rgba(0,0,0,.45)", 2); }
+  ctx.strokeStyle = "#3d4a5e"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x, TOP, orbit, 0, 2 * Math.PI); ctx.stroke(); // carrier
+  for (let i = 0; i < 3; i++) {                                                             // planet gears
+    const a = carrier + i * 2 * Math.PI / 3, px = x + Math.cos(a) * orbit, py = TOP + Math.sin(a) * orbit;
+    ctx.fillStyle = "#8795a9"; ctx.beginPath(); ctx.arc(px, py, p, 0, 2 * Math.PI); ctx.fill();
+    const spinP = (carrier - sun) * s / p * 2 + a;
+    line(px, py, px + Math.cos(spinP) * p, py + Math.sin(spinP) * p, "#3d4a5e", 3);
+  }
+  ctx.fillStyle = holdSun ? "#c9a24a" : "#4f7fb8"; ctx.beginPath(); ctx.arc(x, TOP, s, 0, 2 * Math.PI); ctx.fill(); // sun gear
+  line(x, TOP, x + Math.cos(sun) * s, TOP + Math.sin(sun) * s, "#19202a", 3);
+}
+function drawTC(dt, rate, flowing) {
+  const driving = dctDrives(car) && car.running, g = car.gear;
+  const outRpm = car.speed / WHEEL * TC_FINAL * RPM;
+  tcSpin.out += rate(outRpm); tcSpin.c1 += rate(car.input * 0.6); tcSpin.s2 += rate(car.input); tcSpin.c2 += rate((car.input + outRpm) / 2);
+  converter(flowing, driving);
+
+  text("PLANETARY GEARBOX: 6 SPEEDS", 590, 52, "#e8edf3");
+  shaft(250, 690, TOP, spin.input, flowing);
+  shaft(690, 935, TOP, tcSpin.out, flowing);
+  planet(430, 62, 0, tcSpin.c1, spin.input, flowing, true);
+  text("front set", 430, TOP - 76, "#93a1b3", 11);
+  planet(650, 82, tcSpin.s2, tcSpin.c2, tcSpin.out, flowing, false);
+  text("rear (Ravigneaux) set", 650, TOP - 96, "#93a1b3", 11);
+  const n = dctForward(car) ? car.step : g === "R" ? "R" : null;
+  if (n) text(`${n === "R" ? "reverse" : "gear " + n} · ${Math.abs(tcRatio(car) / TC_FINAL).toFixed(2)} : 1`, 540, 296, ORANGE, 16);
+
+  // shift elements: two applied in every gear; a change releases one while applying another
+  const now = n && driving ? TC_APPLY[n] : "", before = car.from ? TC_APPLY[car.from] : now;
+  Object.keys(ELEMENTS).forEach((el, i) => {
+    const x = 295 + i * 110, inNow = now.includes(el), inBefore = before.includes(el);
+    const state = inNow && inBefore ? "applied" : inNow ? "applying" : inBefore ? "releasing" : "free";
+    const fill = state === "applied" ? (flowing ? ORANGE : "#2f6fed") : state === "free" ? "#263142" : "#ffd24a";
+    box(x, 318, 92, 40, fill, 8);
+    const dark = state !== "free";
+    text(`${el} ${ELEMENTS[el]}`, x + 46, 334, dark ? "#10141a" : "#e8edf3", 12);
+    text(state, x + 46, 350, dark ? "#10141a" : "#93a1b3", 10);
+  });
+  text(car.from ? `changing ${car.from} → ${car.step}: ${[...before].find(e => !now.includes(e))} releasing, ${[...now].find(e => !before.includes(e))} applying`
+    : now ? `${now[0]} + ${now[1]} applied` : g === "P" ? "park: no element applied, pawl locked" : "neutral: no element applied",
+    590, 384, car.from ? "#ffd24a" : "#93a1b3", 13);
+  text("clutches join two parts of the gearsets; brakes hold a part still. Each change swaps exactly one.", 590, 446, "#93a1b3", 11);
+
+  pawl(tcSpin.out);
+  return tcSpin.out;
+}
+
+/* DCT cutaway: two clutches in one basket, the odd input shaft above the output shaft and the even one below.
+   Each input-shaft gear always meshes with its partner on the output shaft; a sliding collar locks it to its shaft. */
+const DCT_X = { 1:410, 3:510, 5:610, 7:710, 2:460, 4:560, 6:660, R:800 };
+const DCT_Y = { odd:110, even:270 };
+const DCT_SLEEVES = [ { x:460, sh:"odd", l:"1", r:"3", reach:20 }, { x:660, sh:"odd", l:"5", r:"7", reach:20 },
+  { x:510, sh:"even", l:"2", r:"4", reach:20 }, { x:730, sh:"even", l:"6", r:"R", reach:40 } ];
+const dctSpin = { out:0, odd:0, even:0 };
+function drawDCT(dt, rate, flowing) {
+  const outRpm = car.speed / WHEEL * DCT_FINAL * RPM, BLUE = "#7cc4ff";
+  dctSpin.out += rate(outRpm); dctSpin.odd += rate(car.inRpm.odd); dctSpin.even += rate(car.inRpm.even);
+  for (const k in DCT_RATIOS) dctSpin["g" + k] = (dctSpin["g" + k] || 0) + rate(outRpm * DCT_RATIOS[k]);
+  const carries = sh => flowing && car.cap[sh] > 1 && !!car[sh];
+
+  // twin clutch: one basket turned by the engine, a friction plate for each input shaft
+  drum(172, TOP, 22, 120, spin.engine, "#66758a", flowing);
+  text("TWIN CLUTCH", 214, 52, "#e8edf3");
+  for (const [sh, n] of [["odd", 1], ["even", 2]]) {
+    const y = DCT_Y[sh], gap = 12 * (1 - Math.min(1, car.cap[sh] / 150)), on = carries(sh);
+    const slip = car.cap[sh] > 1 && Math.abs(car.rpm - car.inRpm[sh]) > 60;
+    shaft(201 + gap, sh === "odd" ? 740 : 830, y, dctSpin[sh], on);
+    drum(196 + gap, y, 10, 38, car.cap[sh] > 1 && !slip ? spin.engine : dctSpin[sh], "#b5653a", on);
+    const [state, col] = car.cap[sh] <= 1 ? ["OPEN", BLUE] : slip ? ["SLIPPING", "#ffd24a"] : ["CLOSED", "#5fd68b"];
+    text(`clutch ${n}: ${state}`, 214, 322 + n * 16, col, 11);
+    text(sh === "odd" ? "odd shaft: 1 3 5 7" : "even shaft: 2 4 6 R", 330, sh === "odd" ? 94 : 296, on ? ORANGE : "#93a1b3", 11);
+  }
+  text(`engine ${Math.round(car.rpm)} rpm`, 214, 384, "#93a1b3", 11);
+
+  // output shaft and gear pairs
+  text("DUAL-CLUTCH GEARBOX", 560, 40, "#e8edf3");
+  shaft(380, 935, TOP, dctSpin.out, flowing);
+  text("output", 340, TOP + 4, "#93a1b3", 11);
+  for (const [name, x] of Object.entries(DCT_X)) {
+    const sh = shaftOf(name), y = DCT_Y[sh], rev = name === "R", k = Math.abs(DCT_RATIOS[name]);
+    const room = rev ? 54 : 80, ro = room * k / (1 + k), ri = room - ro;
+    const engaged = String(car[sh]) === name, on = engaged && carries(sh);
+    drum(x, TOP, 30, ro, dctSpin.out, "#4f7fb8", on);
+    drum(x, y, 30, ri, dctSpin["g" + name], "#8795a9", on);
+    if (rev) drum(x + 14, TOP + ro + 13, 20, 13, -dctSpin.gR * 2, "#c9a24a", on);
+    box(x - 11, y - 8, 22, 16, "#19202a", 2);
+    text(name, x, y + 4, on ? ORANGE : engaged ? BLUE : "#e8edf3", 13);
+  }
+  text("idler", 846, TOP + 60, "#c9a24a", 11);
+
+  // sliding collars and selector forks
+  for (const s of DCT_SLEEVES) {
+    const g = String(car[s.sh]), target = g === s.l ? -1 : g === s.r ? 1 : 0;
+    s.pos = (s.pos ?? 0) + clamp(target - (s.pos ?? 0), -5 * dt, 5 * dt);
+    const y = DCT_Y[s.sh], x = s.x + s.pos * s.reach, live = target !== 0 && carries(s.sh), up = s.sh === "odd";
+    line(x, up ? 68 : 312, x, y + (up ? -16 : 16), live ? ORANGE : target ? BLUE : "#566377", 4);
+    drum(x, y, 16, 16, dctSpin[s.sh], "#d7dee7", live);
+  }
+
+  // what the computer is doing
+  const act = car.active, oth = act === "odd" ? "even" : "odd", n = act && car[act];
+  let status = "", col = "#93a1b3";
+  if (!car.running || !dctDrives(car)) status = car.gear === "P" ? "park: both clutches open" : "neutral: both clutches open";
+  else if (car.from) { status = `changing ${car.shiftFrom} → ${n}: clutches swapping`; col = ORANGE; }
+  else if (car.preT > 0) { status = `driving in ${n} · preselecting ${car.preTo} on the ${oth} shaft`; col = BLUE; }
+  else status = `driving in ${n}` + (car[oth] ? ` · ${car[oth]} preselected on the ${oth} shaft` : "");
+  text(status, 600, 350, col, 14);
+  text("orange: carrying power    blue: engaged, waiting", 600, 370, "#93a1b3", 11);
+  text("in a real DCT the two clutches and the two input shafts are nested, one inside the other", 590, 446, "#93a1b3", 11);
+
+  pawl(dctSpin.out);
+  return dctSpin.out;
+}
+
+function draw(dt, bad) {
+  const g = car.gear, e = engagement(car.clutch);
+  const locked = g !== "N" && car.synchro === 0;
+  const driving = car.running && (kind === "dct" || kind === "tc" ? dctDrives(car) : automatic ? drives(car) : e > 0 && g !== "N");
+  const layRpm = car.input / 1.4;
+  const outRpm = car.speed / WHEEL * FINAL * RPM;
+  const rate = rpm => rpm / 60 * 2 * Math.PI / 12 * dt;   // slowed 12x so motion is visible
+  spin.engine += rate(car.rpm); spin.input += rate(car.input); spin.lay += rate(layRpm);
+  spin.out += rate(outRpm); spin.wheel += rate(outRpm / FINAL) * 3;
+  for (const k of ["1","2","3","5","R"]) spin["g" + k] += rate(layRpm / (RATIOS[k] / 1.4));
+
+  ctx.clearRect(0, 0, 1150, 460);
+  const flowing = driving && Math.abs(car.torque) > 1;
+  zones(bad);
+
+  // engine
+  // a labouring engine judders hard
+  const shake = car.running ? Math.sin(performance.now() / (car.lugging ? 40 : 25)) * (car.lugging ? 4 : .8) : 0;
+  box(20 + shake, 110, 120, 160, "#3d4a5e", 10);
+  for (let i = 0; i < 4; i++) {
+    const x = 34 + i * 25 + shake, y = 130 + 16 * (1 + Math.cos(spin.engine + [0, Math.PI, Math.PI, 0][i]));
+    box(x, 122, 18, 66, "#232c3a"); box(x + 1, y, 16, 18, "#b8c3d1", 2);
+    line(x + 9, y + 18, x + 9, 210, "#d99a4e", 4);
+  }
+  shaft(34, 160, TOP + 20, spin.engine, flowing, 6);
+  text("ENGINE", 80, 92, "#e8edf3");
+  text(car.running ? "running" : "off", 80, 290);
+  text(`${Math.round(car.rpm)} rpm`, 80, 310, "#e8edf3");
+  if (automatic && kind !== "amt") return drawWheels(flowing, kind === "dct" ? drawDCT(dt, rate, flowing) : kind === "tc" ? drawTC(dt, rate, flowing) : drawCVT(dt, rate, flowing));
+
+  // clutch: flywheel, friction plate, pressure plate
+  const gap = (1 - e) * 16;
+  drum(172, TOP, 22, 85, spin.engine, "#66758a", flowing);
+  drum(190 + gap, TOP, 10, 70, e >= 1 ? spin.engine : spin.input, "#b5653a", flowing);
+  drum(208 + gap * 2, TOP, 18, 75, spin.engine, "#66758a", false);
+  for (const s of [-1, 1]) line(217 + gap * 2, TOP + s * 62, 250, TOP + s * 14, "#aab6c6", 4);
+  line(250, TOP + 14, 262, 372 - car.clutch * 8, "#aab6c6", 3);
+  line(262, 372 - car.clutch * 8, 232 + car.clutch * 26, 400, "#aab6c6", 6);
+  text(car.amt ? "clutch actuator" : "clutch pedal", 236, 420);
+  if (car.amt) {
+    const busy = car.running && (car.phase === "open" || car.phase === "close");
+    const what = !car.running ? "engine off" : car.phase === "open" ? (car.gear !== car.target ? `moving the lever to ${car.target}` : car.clutch < FULL ? "opening the clutch, throttle cut" : "waiting for the synchroniser")
+      : car.phase === "close" ? "closing the clutch, throttle returning" : car.phase === "launch" ? (car.clutch >= FULL ? "clutch held open" : "slipping the clutch at the biting point")
+      : car.phase === "neutral" ? "neutral" : "clutch closed, driving";
+    text(`COMPUTER: ${what}${busy ? " · no power to the wheels" : ""}`, 590, 24, busy ? "#ffd24a" : "#93a1b3", 13);
+  }
+  text("CLUTCH", 205, 80, "#e8edf3");
+  text("flywheel", 178, 296); text("friction plate", 208, 312); text("pressure plate", 228, 328);
+  text(e === 0 ? "DISCONNECTED" : e < 1 ? "SLIPPING" : "CONNECTED", 205, 98, e === 0 ? "#7cc4ff" : e < 1 ? "#ffd24a" : "#5fd68b", 13);
+
+  // gearbox casing
+  text("GEARBOX", 590, 52, "#e8edf3");
+
+  const direct = locked && g === "4";
+  const viaLay = flowing && !direct;
+  // input shaft, layshaft, output shaft
+  shaft(190 + gap, 370, TOP, spin.input, flowing);
+  shaft(350, 870, LAY, spin.lay, viaLay, 9);
+  shaft(392, 935, TOP, spin.out, flowing);
+  const k4 = 0.4 / 1.4;
+  drum(360, TOP, 24, D * (1 - k4 - .21), spin.input, "#8795a9", viaLay);
+  drum(360, LAY, 24, D * (k4 + .21), spin.lay, "#8795a9", viaLay);
+  text("input shaft", 325, TOP - 36);
+  text("layshaft", 320, LAY + 4);
+
+  for (const [name, x] of Object.entries(GEARX)) {
+    const k = Math.abs(RATIOS[name]) / 1.4, reverse = name === "R";
+    const room = reverse ? D - 26 : D;
+    const ro = room * k / (1 + k), rl = room - ro;
+    const on = flowing && g === name && locked;
+    drum(x, TOP, 30, ro, spin["g" + name], "#4f7fb8", on);
+    drum(x, LAY, 30, rl, spin.lay, "#8795a9", on);
+    if (reverse) drum(x + 12, TOP + ro + 13, 20, 13, -spin.lay * 2, "#c9a24a", on);
+    box(x - 13, TOP - 8, 26, 16, "#19202a", 2);
+    text(reverse ? "R" : name, x, TOP + 4, g === name ? ORANGE : "#e8edf3", 13);
+  }
+  text("idler", 884, TOP + 82, "#c9a24a", 11);
+
+  // sliding sleeves and selector forks
+  for (const [id, s] of Object.entries(SLEEVES)) {
+    const target = g === s.left ? -1 : g === s.right ? 1 : 0;
+    sleeve[id] += clamp(target - sleeve[id], -4 * dt, 4 * dt);
+    const reach = id === "a" ? 30 : 34;
+    const x = s.x + sleeve[id] * reach, on = target !== 0;
+    line(x, 76, x, TOP - 24, on ? ORANGE : "#566377", 5);
+    drum(x, TOP, 18, 24, spin.out, "#d7dee7", on && flowing);
+    text(`${s.left} ◂ ▸ ${s.right}`, s.x, 90, on ? ORANGE : "#93a1b3", 11);
+  }
+  text("output shaft, with sliding collars that lock one gear to it", 590, 446);
+
+  drawWheels(flowing, spin.out);
+  text(`${Math.abs(Math.round(car.input))} rpm`, 325, TOP - 20, "#93a1b3", 11);
+}
+
+/* ---------- loop ---------- */
+let last = null, lastMessage = "";
+function frame(now) {
+  const dt = last === null ? 0 : Math.min(now - last, 50) / 1000;
+  last = now;
+  movePedals(dt);
+  const stepper = { manual:step, cvt:stepCVT, dct:stepDCT, tc:stepTC, amt:stepAMT }[kind];
+  for (let i = 0, n = Math.ceil(dt * 600); i < n; i++) stepper(car, dt / n);
+  // the clutch and gear checks are for the manual; an automatic has its own few
+  const current = monitor(car, dt).filter(k => !automatic || k === "twoFeet");
+  if (automatic) {
+    car.nTime = (car.amt ? car.sel : car.gear) === "N" && Math.abs(car.speed) > 5 && car.brake < 0.05 ? (car.nTime || 0) + dt : 0;
+    if (car.nTime > 4) current.push("coastN");
+    car.lTime = car.gear === "L" && car.speed * 3.6 > 60 ? (car.lTime || 0) + dt : 0;
+    if (car.lTime > 3) current.push("lowFast");
+  }
+  if (current.includes("dump")) flag("dump"); // lasts only an instant, so keep it on screen
+  const wrong = new Set([...current, ...Object.keys(recent).filter(k => recent[k] > now)]);
+  const active = Object.keys(FAULTS).filter(k => wrong.has(k));
+  const bad = new Set(active.flatMap(k => FAULTS[k].parts));
+  draw(dt, bad);
+
+  const f = FAULTS[active[0]];
+  const message = f ? `<b>✘ ${f.title}.</b> ${f.why}<br><b>Do this:</b> ${f.fix}` : "✔ " + (kind === "dct" ? explainDCT() : kind === "tc" ? explainTC() : kind === "amt" ? explainAMT() : automatic ? explainAuto() : explain());
+  if (message !== lastMessage) { $("say").innerHTML = lastMessage = message; }
+  document.body.classList.toggle("bad", active.length > 0);
+  $("rpm").textContent = Math.round(car.rpm / 10) * 10;
+  $("speed").textContent = Math.round(Math.abs(car.speed) * 3.6);
+  $("gearOut").textContent = car.dct && dctForward(car) && car.active ? car.gear + car[car.active] : car.tc && dctForward(car) ? car.gear + car.step : car.amt ? (amtForward(car) && car.gear !== "N" ? car.sel + car.gear : car.sel) : car.gear;
+  if (automatic) document.querySelectorAll("#selector button").forEach(b => b.classList.toggle("on", b.dataset.s === (car.amt ? car.sel : car.gear)));
+  else {
+    $("knob").textContent = car.gear;
+    $("knob").style.left = GATE[car.gear][0] + "px";
+    $("knob").style.top = GATE[car.gear][1] + "px";
+  }
+  $("start").firstChild.textContent = car.running ? "Stop engine " : "Start engine ";
+  document.querySelectorAll(".pedal").forEach(el => {
+    const v = pedal[el.dataset.p];
+    el.querySelector("i").style.height = v * 100 + "%";
+    el.querySelector("span").style.top = 8 + v * 55 + "px";
+    el.querySelector("output").textContent = Math.round(v * 100) + "%";
+  });
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
