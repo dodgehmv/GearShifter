@@ -83,6 +83,14 @@ This is a learning aid, not a substitute for driving lessons.
 - The cutaway shows a rear-wheel-drive layout. Most small cars are front-wheel drive.
 - Speeds, gear ratios and selector layouts differ between real cars. Follow your car's owner's manual.
 
+## Disclaimer
+
+This is a casual hobby project, put together for fun and curiosity. It is not a professional training tool, and its accuracy is not guaranteed. Do not rely on it for driving or vehicle repair decisions. You use it at your own risk, and the author accepts no liability for any damage, injury or loss arising from its use.
+
+## License
+
+Released under the [MIT License](LICENSE).
+
 ## For developers
 
 Everything is in `gearbox-simulator.html`, using plain HTML, CSS and JavaScript with a canvas drawing. It has no dependencies.
