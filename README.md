@@ -6,7 +6,11 @@ The whole simulator is one HTML file. There is nothing to install or build.
 
 ## Getting started
 
-1. Download `gearbox-simulator.html`, or clone this repository.
+**[Try it live in your browser](https://dodgehmv.github.io/GearShifter/)**
+
+To run it on your own computer instead:
+
+1. Download `index.html`, or clone this repository.
 2. Open the file in a modern web browser (Chrome, Edge, Firefox or Safari), for example by double-clicking it.
 
 A keyboard is recommended. A wide window gives the best view.
@@ -93,7 +97,7 @@ Released under the [MIT License](LICENSE).
 
 ## For developers
 
-Everything is in `gearbox-simulator.html`, using plain HTML, CSS and JavaScript with a canvas drawing. It has no dependencies.
+Everything is in `index.html`, using plain HTML, CSS and JavaScript with a canvas drawing. It has no dependencies.
 
 | Part of the file | Contents |
 | --- | --- |
